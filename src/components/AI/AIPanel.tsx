@@ -2,12 +2,12 @@ import { useState } from 'react'
 import { Sparkles, Send, Loader2, AlertCircle, RefreshCw, Code, Bug, GitCompare } from 'lucide-react'
 import { useAIStore } from '../../store/aiStore'
 import { usePsdStore } from '../../store/psdStore'
-import { useSettingsStore, getCurrentProviderConfig, getEnginePromptConfig } from '../../store/settingsStore'
+import { useSettingsStore, getCurrentProviderConfig } from '../../store/settingsStore'
 import { SuggestionList } from './SuggestionList'
 import { DebugPanel } from './DebugPanel'
 import { DiffModal } from './DiffModal'
 import { getAdapter } from '../../core/ai/bridge'
-import { buildPromptsForEngine } from '../../core/ai/prompts'
+import { buildPrompts } from '../../core/ai/prompts'
 import { applySuggestion } from '../../core/transform/operations'
 
 export function AIPanel() {
@@ -36,20 +36,17 @@ export function AIPanel() {
 
   const {
     aiConfig,
-    selectedEngine,
-    enginePrompts,
+    promptConfig,
   } = useSettingsStore()
 
   // 获取当前Provider的配置
   const currentConfig = getCurrentProviderConfig({ aiConfig })
-  
-  // 获取当前引擎的提示词配置
-  const currentEnginePrompt = getEnginePromptConfig({ enginePrompts }, selectedEngine)
 
   const handleAnalyze = async () => {
     if (!document) return
 
-    if (!currentConfig.apiKey) {
+    // claude-cli 走本地命令行，无需 API Key
+    if (aiConfig.provider !== 'claude-cli' && !currentConfig.apiKey) {
       setAnalysisError('请先在设置中配置 API Key')
       return
     }
@@ -59,13 +56,8 @@ export function AIPanel() {
 
     try {
       const adapter = getAdapter(aiConfig.provider)
-      
-      // 使用引擎特定的提示词配置
-      const { systemPrompt, userPrompt } = await buildPromptsForEngine(
-        currentEnginePrompt,
-        document,
-        selectedEngine
-      )
+
+      const { systemPrompt, userPrompt } = buildPrompts(promptConfig, document)
 
       // Generate thumbnail from composite image if available
       let imageUrl: string | undefined
@@ -86,8 +78,7 @@ export function AIPanel() {
         metadata: {
           provider: aiConfig.provider,
           model: currentConfig.model,
-          engine: selectedEngine,
-          useCustomPrompt: currentEnginePrompt.useCustom,
+          useCustomPrompt: promptConfig.useCustom,
         },
       })
 
@@ -99,7 +90,6 @@ export function AIPanel() {
         metadata: {
           hasImage: !!imageUrl,
           endpoint: currentConfig.apiEndpoint,
-          engine: selectedEngine,
         },
       })
 
@@ -202,9 +192,14 @@ export function AIPanel() {
           )}
         </button>
 
-        {!currentConfig.apiKey && (
+        {aiConfig.provider !== 'claude-cli' && !currentConfig.apiKey && (
           <p className="mt-2 text-xs text-amber-400/80 text-center">
             请先在设置中配置 API Key
+          </p>
+        )}
+        {aiConfig.provider === 'claude-cli' && (
+          <p className="mt-2 text-xs text-cyber-400/80 text-center">
+            本地 Claude CLI 模式（无需 API Key）
           </p>
         )}
       </div>

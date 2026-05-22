@@ -1,35 +1,22 @@
-# AutoPSD - AI智能PSD转换器
+# AutoPSD - AI 辅助 PSD 图层重命名
 
-一个基于Web的PSD转换工具，集成AI能力分析和调整PSD层级结构，支持多种游戏引擎和AI服务，提供完整的资源导出功能。
+一个基于 Web 的 PSD 工具，集成 AI 分析能力，专注于**图层重命名和合并**两类结构整理操作；调整完成后可另存为新的 PSD 文件。
 
 ![AutoPSD Preview](docs/preview.png)
 
 ## 功能特性
 
 ### 核心功能
-- **PSD解析**: 完整解析PSD文件结构，包括图层、组、文本、形状等
-- **可视化预览**: 实时预览PSD合成效果，支持缩放和拖拽
+- **PSD 解析**: 完整解析 PSD 文件结构，包括图层、组、文本、形状等
+- **可视化预览**: 实时预览 PSD 合成效果，支持缩放和拖拽
 - **图层管理**: 图层树展示、搜索、重命名、删除等操作
-- **AI智能分析**: 一键提交给AI分析，获取层级优化建议
+- **AI 智能分析**: 一键提交给 AI 分析，获取重命名 / 合并 / 分组等结构优化建议
+- **另存 PSD**: 把修改后的图层结构写回为一个新的 .psd 文件
 
-### AI集成
-- 支持 **OpenAI** (GPT-4o, GPT-4, GPT-3.5)
-- 支持 **Claude** (Claude 3.5 Sonnet, Claude 3 Opus)
-- 支持 **自定义API** (兼容OpenAI格式)
+### AI 集成
+- 远程 API: OpenAI / Claude / Gemini / GLM / 豆包 / Kimi / 自定义 OpenAI 兼容
+- 本地 CLI: **Claude CLI**（通过 Vite 中间件调用本机 `claude` 命令行，无需 API Key）
 - 可自定义系统提示词和用户提示词模板
-
-### 游戏引擎预设
-- **Unity** (UGUI/FairyGUI)
-- **Cocos Creator**
-- **Egret / 白鹭引擎**
-- **LayaAir**
-- 自定义引擎规则
-
-### 导出功能
-- 导出调整后的 **PSD文件**
-- 导出各图层 **PNG图片** (支持裁剪透明像素)
-- 生成 **布局JSON** (包含位置、尺寸信息)
-- 生成 **预览HTML** (可在浏览器中查看)
 
 ## 快速开始
 
@@ -96,12 +83,10 @@ autopsd/
 
 | 变量 | 说明 |
 |------|------|
-| `{{engine}}` | 当前选择的引擎名称 |
-| `{{width}}` | PSD宽度 |
-| `{{height}}` | PSD高度 |
+| `{{width}}` | PSD 宽度 |
+| `{{height}}` | PSD 高度 |
 | `{{layerCount}}` | 图层总数 |
 | `{{layerTree}}` | 图层树文本表示 |
-| `{{engineRules}}` | 当前引擎的命名规则 |
 
 ## 安全说明
 

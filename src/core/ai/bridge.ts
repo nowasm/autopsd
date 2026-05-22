@@ -755,6 +755,55 @@ export const kimiAdapter: AIAdapter = {
   },
 }
 
+// Claude CLI Adapter — 通过 Vite 中间件 /api/claude-cli 调用本地 `claude` 命令行
+// 不发起远程 HTTP 请求；apiKey 字段留空（CLI 使用本机已登录的凭据），
+// endpoint 字段被复用为 CLI 可执行文件路径，model 透传给 --model
+export const claudeCliAdapter: AIAdapter = {
+  name: 'Claude CLI',
+  async sendRequest(request, _apiKey, endpoint, model) {
+    let imageBase64: string | undefined
+    let imageMime: string | undefined
+    if (request.imageUrl) {
+      const match = request.imageUrl.match(/^data:([^;]+);base64,(.+)$/)
+      if (match) {
+        imageMime = match[1]
+        imageBase64 = match[2]
+      } else {
+        imageBase64 = request.imageUrl
+        imageMime = 'image/png'
+      }
+    }
+
+    const response = await fetch('/api/claude-cli', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemPrompt: request.systemPrompt,
+        userPrompt: request.userPrompt,
+        model,
+        cliPath: endpoint || 'claude',
+        imageBase64,
+        imageMime,
+      }),
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}))
+      const detail = error.stderr ? `\n${error.stderr}` : ''
+      const message = error.error || `Claude CLI 调用失败: HTTP ${response.status}`
+      console.error('Claude CLI Error:', { error, status: response.status })
+      throw new Error(`${message}${detail}`)
+    }
+
+    const data = await response.json()
+    const content: string = data.content || ''
+    if (!content) {
+      throw new Error('Claude CLI 未返回任何内容，请检查 CLI 是否可用且已登录')
+    }
+    return parseAIResponse(content)
+  },
+}
+
 // Custom OpenAI-compatible Adapter
 export const customAdapter: AIAdapter = {
   name: 'Custom',
@@ -770,6 +819,8 @@ export function getAdapter(provider: AIProvider): AIAdapter {
       return openaiAdapter
     case 'claude':
       return claudeAdapter
+    case 'claude-cli':
+      return claudeCliAdapter
     case 'gemini':
       return geminiAdapter
     case 'glm':
@@ -791,6 +842,8 @@ export function getDefaultEndpoint(provider: AIProvider): string {
       return 'https://api.openai.com/v1'
     case 'claude':
       return 'https://api.anthropic.com/v1'
+    case 'claude-cli':
+      return 'claude'
     case 'gemini':
       return 'https://generativelanguage.googleapis.com/v1beta'
     case 'glm':

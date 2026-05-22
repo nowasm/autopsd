@@ -1,4 +1,4 @@
-import { readPsd, writePsd, type Layer as AgPsdLayer, type Psd as AgPsd } from 'ag-psd'
+import { readPsd, type Layer as AgPsdLayer, type Psd as AgPsd } from 'ag-psd'
 import type { LayerInfo, PsdDocument } from './types'
 
 let layerIdCounter = 0
@@ -76,31 +76,6 @@ function calculateLayerBounds(layer: LayerInfo): { left: number; top: number; ri
   return { left: layer.left, top: layer.top, right: layer.right, bottom: layer.bottom }
 }
 
-/**
- * 更新组节点的边界为其所有子节点的合并边界
- */
-function updateGroupBounds(layer: LayerInfo): LayerInfo {
-  if (layer.children && layer.children.length > 0) {
-    // 先递归更新子节点
-    const updatedChildren = layer.children.map(updateGroupBounds)
-    
-    // 计算子节点的合并边界
-    const bounds = calculateLayerBounds({ ...layer, children: updatedChildren })
-    
-    return {
-      ...layer,
-      children: updatedChildren,
-      left: bounds.left,
-      top: bounds.top,
-      right: bounds.right,
-      bottom: bounds.bottom,
-      width: bounds.right - bounds.left,
-      height: bounds.bottom - bounds.top,
-    }
-  }
-  return layer
-}
-
 function parseLayer(
   layer: AgPsdLayer,
   parentPath: string = '',
@@ -175,8 +150,6 @@ function generateCompositeImage(psd: AgPsd): CompositeImageResult | undefined {
 export async function parsePsdFile(file: File): Promise<PsdDocument> {
   // Reset layer ID counter for each new file
   layerIdCounter = 0
-  // 清除缓存
-  clearCompositeImageCache()
 
   const arrayBuffer = await file.arrayBuffer()
   const psd = readPsd(arrayBuffer, {
@@ -278,168 +251,4 @@ export function isLayerEffectivelyVisible(layer: LayerInfo): boolean {
     return isLayerEffectivelyVisible(layer.parent)
   }
   return true
-}
-
-/**
- * 递归设置图层及其子图层的hidden属性
- */
-function setLayerHidden(layer: AgPsdLayer, hidden: boolean) {
-  layer.hidden = hidden
-  if (layer.children) {
-    layer.children.forEach((child) => setLayerHidden(child, hidden))
-  }
-}
-
-/**
- * 根据图层可见性动态生成composite image
- * 使用writePsd重新生成composite image（考虑性能，使用缓存）
- */
-let compositeImageCache: {
-  key: string
-  image: string
-} | null = null
-
-/**
- * 根据图层可见性动态生成composite image
- * 使用Canvas手动合成可见图层
- */
-export function generateCompositeImageWithVisibility(
-  psdDocument: PsdDocument
-): string | undefined {
-  if (!psdDocument.originalPsd.canvas) {
-    return psdDocument.compositeImage
-  }
-
-  try {
-    // 检查是否所有图层都可见（初始状态）
-    const allLayers = flattenLayers(psdDocument.layers)
-    const allVisible = allLayers.every((layer) => isLayerEffectivelyVisible(layer))
-    
-    // 如果所有图层都可见，直接使用原始composite image
-    if (allVisible && psdDocument.compositeImage) {
-      return psdDocument.compositeImage
-    }
-
-    // 生成缓存key（基于所有图层的可见性状态）
-    const visibilityKey = (() => {
-      return allLayers
-        .map((layer) => `${layer.id}:${isLayerEffectivelyVisible(layer) ? '1' : '0'}`)
-        .sort()
-        .join(',')
-    })()
-
-    // 检查缓存
-    if (compositeImageCache && compositeImageCache.key === visibilityKey) {
-      return compositeImageCache.image
-    }
-
-    // 使用与原始 composite image 相同的尺寸来保持一致性
-    // 如果有 compositeImageSize，使用它；否则使用文档尺寸
-    const width = psdDocument.compositeImageSize?.width ?? psdDocument.width
-    const height = psdDocument.compositeImageSize?.height ?? psdDocument.height
-    
-    // 计算文档坐标到 canvas 坐标的缩放比例
-    const scaleX = width / psdDocument.width
-    const scaleY = height / psdDocument.height
-
-    // 创建新的canvas来合成可见图层
-    const compositeCanvas = document.createElement('canvas')
-    compositeCanvas.width = width
-    compositeCanvas.height = height
-    const ctx = compositeCanvas.getContext('2d', { willReadFrequently: true })
-    if (!ctx) {
-      return psdDocument.compositeImage
-    }
-
-    // 先清空canvas（透明背景）
-    ctx.clearRect(0, 0, width, height)
-
-    // 获取所有图层（从底层到顶层，保持原始顺序）
-    // 注意：flattenLayers返回的顺序是从上到下，我们需要反转
-    const layersToDraw = allLayers.filter((layer) => isLayerEffectivelyVisible(layer))
-
-    // 从底层到顶层绘制可见图层
-    for (const layer of layersToDraw) {
-      // 跳过组图层（只处理实际内容图层）
-      if (layer.type === 'group') {
-        continue
-      }
-
-      const layerCanvas = layerToCanvas(layer.originalLayer)
-      if (!layerCanvas || layer.width <= 0 || layer.height <= 0) {
-        continue
-      }
-
-      ctx.save()
-
-      // 设置透明度 - 为了确保图层清晰可见，忽略原始透明度设置
-      // 如果图层可见，就以完全不透明的方式显示
-      ctx.globalAlpha = 1.0
-
-      // 设置混合模式
-      const blendMode = layer.blendMode || 'normal'
-      if (blendMode !== 'normal' && blendMode !== 'source-over') {
-        // 尝试设置混合模式（某些模式可能不支持）
-        try {
-          ctx.globalCompositeOperation = blendMode as GlobalCompositeOperation
-        } catch (e) {
-          // 如果混合模式不支持，使用默认值
-          ctx.globalCompositeOperation = 'source-over'
-        }
-      }
-
-      // 绘制图层canvas到指定位置
-      // 使用原始图层的位置信息，因为 layer.left/top 可能已经被组边界更新覆盖
-      const originalLayer = layer.originalLayer
-      const originalLeft = originalLayer.left ?? 0
-      const originalTop = originalLayer.top ?? 0
-      const originalRight = originalLayer.right ?? originalLeft
-      const originalBottom = originalLayer.bottom ?? originalTop
-      
-      const sourceWidth = layerCanvas.width
-      const sourceHeight = layerCanvas.height
-      // 应用缩放比例，确保绘制位置与原始 composite image 保持一致
-      const destLeft = originalLeft * scaleX
-      const destTop = originalTop * scaleY
-      const destWidth = (originalRight - originalLeft) * scaleX
-      const destHeight = (originalBottom - originalTop) * scaleY
-
-      if (sourceWidth > 0 && sourceHeight > 0 && destWidth > 0 && destHeight > 0) {
-        ctx.drawImage(
-          layerCanvas,
-          0,
-          0,
-          sourceWidth,
-          sourceHeight,
-          destLeft,
-          destTop,
-          destWidth,
-          destHeight
-        )
-      }
-
-      ctx.restore()
-    }
-
-    const imageData = compositeCanvas.toDataURL('image/png')
-
-    // 更新缓存
-    compositeImageCache = {
-      key: visibilityKey,
-      image: imageData,
-    }
-
-    return imageData
-  } catch (error) {
-    console.error('Failed to generate composite image with visibility:', error)
-    // 出错时返回原始composite image
-    return psdDocument.compositeImage
-  }
-}
-
-/**
- * 清除composite image缓存（当文档改变时调用）
- */
-export function clearCompositeImageCache() {
-  compositeImageCache = null
 }

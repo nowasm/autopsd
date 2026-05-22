@@ -15,41 +15,7 @@ import {
   AlignRight
 } from 'lucide-react'
 import { usePsdStore, useSelectedLayers } from '../../store/psdStore'
-import { useSettingsStore, type GameEngine, ENGINE_DISPLAY_NAMES } from '../../store/settingsStore'
 import type { LayerInfo } from '../../core/psd/types'
-
-// 不同引擎的坐标系信息
-const ENGINE_COORDINATE_SYSTEMS: Record<GameEngine, {
-  originLabel: string
-  originPosition: 'top-left' | 'bottom-left'
-  yDirection: 'down' | 'up'
-}> = {
-  unity: {
-    originLabel: '左下角',
-    originPosition: 'bottom-left',
-    yDirection: 'up',
-  },
-  cocos: {
-    originLabel: '左下角',
-    originPosition: 'bottom-left',
-    yDirection: 'up',
-  },
-  egret: {
-    originLabel: '左上角',
-    originPosition: 'top-left',
-    yDirection: 'down',
-  },
-  laya: {
-    originLabel: '左上角',
-    originPosition: 'top-left',
-    yDirection: 'down',
-  },
-  custom: {
-    originLabel: '左上角',
-    originPosition: 'top-left',
-    yDirection: 'down',
-  },
-}
 
 interface TextInfo {
   content: string
@@ -205,30 +171,13 @@ function PropertyGroup({ title, children }: PropertyGroupProps) {
 export function Inspector() {
   const document = usePsdStore((state) => state.document)
   const selectedLayers = useSelectedLayers()
-  const selectedEngine = useSettingsStore((state) => state.selectedEngine)
-  
-  const coordSystem = ENGINE_COORDINATE_SYSTEMS[selectedEngine]
-  
-  // 计算转换后的坐标
+
+  // 单选时使用 PSD 原始坐标（左上角原点、Y 轴向下）
   const transformedPosition = useMemo(() => {
     if (!document || selectedLayers.length === 0) return null
-    
     const layer = selectedLayers[0]
-    const docHeight = document.height
-    
-    // PSD 原始坐标是左上角原点，Y轴向下
-    let x = layer.left
-    let y = layer.top
-    
-    // 如果引擎使用左下角原点，需要转换Y坐标
-    if (coordSystem.originPosition === 'bottom-left') {
-      // 转换为左下角原点：Y = docHeight - (top + height)
-      // 这样节点的锚点在左下角时的Y坐标
-      y = docHeight - layer.bottom
-    }
-    
-    return { x, y }
-  }, [document, selectedLayers, coordSystem])
+    return { x: layer.left, y: layer.top }
+  }, [document, selectedLayers])
   
   // 提取文字信息
   const textInfo = useMemo(() => {
@@ -344,12 +293,12 @@ export function Inspector() {
         </PropertyGroup>
         
         {/* 位置 */}
-        <PropertyGroup title={`位置 (${ENGINE_DISPLAY_NAMES[selectedEngine]})`}>
+        <PropertyGroup title="位置 (PSD 坐标)">
           <div className="text-[10px] text-canvas-500 mb-2 flex items-center gap-1">
             <span className="inline-block w-2 h-2 rounded-full bg-cyber-400/50" />
-            原点: {coordSystem.originLabel}，Y轴{coordSystem.yDirection === 'up' ? '向上' : '向下'}
+            原点: 左上角，Y轴向下
           </div>
-          <PropertyRow 
+          <PropertyRow
             label="X" 
             value={transformedPosition ? `${Math.round(transformedPosition.x)} px` : '-'}
             icon={<Move className="w-3 h-3" />}

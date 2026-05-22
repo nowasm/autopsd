@@ -55,7 +55,7 @@ export function PromptEditor({
         className="w-full h-40 px-3 py-2 bg-canvas-800/50 border border-canvas-700/50 rounded-lg text-sm text-canvas-200 font-mono resize-none focus:border-cyber-400/50 placeholder:text-canvas-600"
       />
       <p className="text-xs text-canvas-500">
-        可用变量: {'{{engine}}'}, {'{{width}}'}, {'{{height}}'}, {'{{layerCount}}'}, {'{{layerTree}}'}, {'{{engineRules}}'}
+        可用变量: {'{{width}}'}, {'{{height}}'}, {'{{layerCount}}'}, {'{{layerTree}}'}
       </p>
     </div>
   )

@@ -1,7 +1,6 @@
 import type { PsdDocument } from '../psd/types'
 import { layersToTextTree, countLayers } from '../psd/parser'
-import type { GameEngine, EnginePromptConfig } from '../../store/settingsStore'
-import { getEnginePreset } from '../../presets'
+import type { PromptConfig } from '../../prompts'
 
 /**
  * Generate a compressed thumbnail from base64 image
@@ -24,7 +23,6 @@ export function generateThumbnail(
       let width = img.width
       let height = img.height
 
-      // Calculate new dimensions
       if (width > maxWidth || height > maxHeight) {
         const ratio = Math.min(maxWidth / width, maxHeight / height)
         width = Math.floor(width * ratio)
@@ -40,7 +38,6 @@ export function generateThumbnail(
       }
 
       ctx.drawImage(img, 0, 0, width, height)
-      // Use JPEG for better compression
       const compressed = canvas.toDataURL('image/jpeg', quality)
       resolve(compressed)
     }
@@ -49,58 +46,33 @@ export function generateThumbnail(
   })
 }
 
-export async function buildUserPrompt(
+export function buildUserPrompt(
   template: string,
-  document: PsdDocument,
-  engine: GameEngine
-): Promise<string> {
-  const preset = getEnginePreset(engine)
+  document: PsdDocument
+): string {
   const layerTree = layersToTextTree(document.layers)
   const layerCount = countLayers(document.layers)
 
   return template
-    .replace(/\{\{engine\}\}/g, preset.displayName)
     .replace(/\{\{width\}\}/g, String(document.width))
     .replace(/\{\{height\}\}/g, String(document.height))
     .replace(/\{\{layerCount\}\}/g, String(layerCount))
     .replace(/\{\{layerTree\}\}/g, layerTree)
-    .replace(/\{\{engineRules\}\}/g, preset.namingRules.join('\n'))
 }
 
-export function buildSystemPrompt(
-  customPrompt: string,
-  engine: GameEngine
-): string {
-  const preset = getEnginePreset(engine)
-
-  // Append engine-specific context to the system prompt
-  const engineContext = `
-
-【引擎特定规则】
-引擎: ${preset.displayName}
-命名规范:
-${preset.namingRules.map((r) => `- ${r}`).join('\n')}
-
-常见组件类型:
-${preset.componentTypes.map((c) => `- ${c}`).join('\n')}
-`
-
-  return customPrompt + engineContext
+export function buildSystemPrompt(customPrompt: string): string {
+  return customPrompt
 }
 
 /**
- * 使用引擎特定的提示词配置构建提示词
- * @param promptConfig 引擎提示词配置
- * @param document PSD 文档
- * @param engine 游戏引擎类型
+ * 用当前的提示词配置构建系统/用户提示词
  */
-export async function buildPromptsForEngine(
-  promptConfig: EnginePromptConfig,
-  document: PsdDocument,
-  engine: GameEngine
-): Promise<{ systemPrompt: string; userPrompt: string }> {
-  const systemPrompt = buildSystemPrompt(promptConfig.systemPrompt, engine)
-  const userPrompt = await buildUserPrompt(promptConfig.userPromptTemplate, document, engine)
-  
-  return { systemPrompt, userPrompt }
+export function buildPrompts(
+  promptConfig: PromptConfig,
+  document: PsdDocument
+): { systemPrompt: string; userPrompt: string } {
+  return {
+    systemPrompt: buildSystemPrompt(promptConfig.systemPrompt),
+    userPrompt: buildUserPrompt(promptConfig.userPromptTemplate, document),
+  }
 }

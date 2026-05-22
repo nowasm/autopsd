@@ -1,5 +1,5 @@
 import type { LayerInfo, AISuggestion } from '../psd/types'
-import { findLayerByPath, flattenLayers } from '../psd/parser'
+import { findLayerByPath } from '../psd/parser'
 
 /**
  * 递归更新图层及其所有子图层的路径前缀
@@ -196,6 +196,89 @@ export function groupLayers(
   return newLayers
 }
 
+/**
+ * 将一组兄弟图层合并为一个新图层节点
+ * - 通过名字匹配（支持同名兄弟，按出现顺序消费）
+ * - 合并后的新节点保留所有源图层的并集 bbox
+ * - 新节点插入到第一个匹配项的位置
+ *
+ * @param layers       当前图层树
+ * @param parentPath   父组路径，空串表示根
+ * @param childNames   要合并的子图层名字（按顺序匹配，重名按次数匹配）
+ * @param newName      合并后新图层名字
+ * @param mergeParent  当 parentPath 指向叶子时，是否把 parentPath 升级为它的父
+ */
+export function mergeLayersInParent(
+  layers: LayerInfo[],
+  parentPath: string,
+  childNames: string[],
+  newName: string
+): LayerInfo[] {
+  const merge = (siblings: LayerInfo[], containerPath: string): LayerInfo[] => {
+    if (!siblings || siblings.length === 0 || childNames.length === 0) return siblings
+
+    // 按 childNames 顺序依次消费一个未匹配过的兄弟节点，正确处理同名重复
+    const matchedIndices: number[] = []
+    for (const name of childNames) {
+      const idx = siblings.findIndex(
+        (s, i) => !matchedIndices.includes(i) && s.name === name
+      )
+      if (idx >= 0) matchedIndices.push(idx)
+    }
+
+    if (matchedIndices.length === 0) return siblings
+
+    const matched = matchedIndices.map((i) => siblings[i])
+    const firstIdx = Math.min(...matchedIndices)
+
+    const left = Math.min(...matched.map((l) => l.left))
+    const top = Math.min(...matched.map((l) => l.top))
+    const right = Math.max(...matched.map((l) => l.right))
+    const bottom = Math.max(...matched.map((l) => l.bottom))
+
+    const newPath = containerPath ? `${containerPath}/${newName}` : newName
+    const mergedLayer: LayerInfo = {
+      id: `merged_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      name: newName,
+      type: 'layer',
+      visible: matched.some((l) => l.visible),
+      opacity: matched[0].opacity,
+      blendMode: matched[0].blendMode,
+      left,
+      top,
+      right,
+      bottom,
+      width: right - left,
+      height: bottom - top,
+      path: newPath,
+      originalLayer: matched[0].originalLayer,
+    }
+
+    const next = siblings.filter((_, i) => !matchedIndices.includes(i))
+    next.splice(firstIdx, 0, mergedLayer)
+    return next
+  }
+
+  // 根级合并
+  if (!parentPath) {
+    return merge(layers, '')
+  }
+
+  // 在树中定位 parentPath 并替换其 children
+  const walk = (nodes: LayerInfo[]): LayerInfo[] =>
+    nodes.map((node) => {
+      if (node.path === parentPath && node.children) {
+        return { ...node, children: merge(node.children, node.path) }
+      }
+      if (node.children) {
+        return { ...node, children: walk(node.children) }
+      }
+      return node
+    })
+
+  return walk(layers)
+}
+
 export function applySuggestion(
   layers: LayerInfo[],
   suggestion: AISuggestion
@@ -233,11 +316,52 @@ export function applySuggestion(
     }
 
     case 'merge': {
-      // For merge, we would need canvas operations which are complex
-      // For now, just group them and mark for manual merge
-      const mergeTargets = (suggestion.action as { targets?: string[] })
-        .targets || [suggestion.target]
-      return groupLayers(layers, mergeTargets, 'MergedLayer')
+      const action = suggestion.action as {
+        mergeChildren?: string[]
+        targets?: string[]
+        newName?: string
+      }
+      const newName = action.newName || 'spMerged'
+
+      // 情况 A: action.targets 是完整路径数组 —— 按公共父组合并
+      if (Array.isArray(action.targets) && action.targets.length > 0) {
+        const firstPath = action.targets[0]
+        const parentPath = firstPath.includes('/')
+          ? firstPath.split('/').slice(0, -1).join('/')
+          : ''
+        const childNames = action.targets.map((p) => {
+          const parts = p.split('/')
+          return parts[parts.length - 1]
+        })
+        return mergeLayersInParent(layers, parentPath, childNames, newName)
+      }
+
+      // 情况 B: target 是父组路径, action.mergeChildren 是子图层名字数组
+      if (Array.isArray(action.mergeChildren) && action.mergeChildren.length > 0) {
+        // target 既可能是父组，也可能是某个叶子。先尝试当父组
+        const candidate = findLayerByPath(layers, suggestion.target)
+        if (candidate && candidate.children && candidate.children.length > 0) {
+          return mergeLayersInParent(
+            layers,
+            suggestion.target,
+            action.mergeChildren,
+            newName
+          )
+        }
+        // 否则把 target 视为某个兄弟 —— 用它的父组作为合并容器
+        const parentPath = suggestion.target.includes('/')
+          ? suggestion.target.split('/').slice(0, -1).join('/')
+          : ''
+        // 把 target 自身的名字也并入 mergeChildren（如果未包含）
+        const targetName = suggestion.target.split('/').pop() || ''
+        const names = action.mergeChildren.includes(targetName)
+          ? action.mergeChildren
+          : [targetName, ...action.mergeChildren]
+        return mergeLayersInParent(layers, parentPath, names, newName)
+      }
+
+      console.warn('merge 建议缺少 mergeChildren / targets，无法执行:', suggestion)
+      return layers
     }
   }
 

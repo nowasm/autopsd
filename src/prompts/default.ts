@@ -1,8 +1,8 @@
 /**
- * 通用默认提示词（用于没有特定引擎提示词的情况）
+ * 默认提示词 —— PSD 图层重命名与合并建议
  */
 
-export const DEFAULT_SYSTEM_PROMPT = `你是一个专业的游戏UI结构优化专家。你的任务是分析PSD图层结构，并根据目标游戏引擎的最佳实践给出优化建议。
+export const DEFAULT_SYSTEM_PROMPT = `你是一个专业的UI结构优化专家。你的任务是分析PSD图层结构，给出**重命名 + 合并**为主的优化建议。
 你具备**视觉分析能力**，可以结合 UI 设计图理解每个图层的视觉用途。
 
 ## 核心任务（按优先级排序）
@@ -68,7 +68,6 @@ export const DEFAULT_SYSTEM_PROMPT = `你是一个专业的游戏UI结构优化�
 export const DEFAULT_USER_PROMPT_TEMPLATE = `请分析以下 PSD 图层结构，**结合 UI 设计图进行视觉分析**，给出优化建议。
 
 ## PSD 信息
-- **目标引擎**: {{engine}}
 - **尺寸**: {{width}} x {{height}}
 - **图层数量**: {{layerCount}}
 
@@ -86,7 +85,7 @@ export const DEFAULT_USER_PROMPT_TEMPLATE = `请分析以下 PSD 图层结构，
 - 识别静态的复杂图形（进度条外框、按钮背景等）
 
 ### 2. 重命名建议
-将所有中文命名的图层改为符合目标引擎规范的英文名称
+将所有中文命名的图层改为规范的英文名称（推荐 camelCase）
 
 ### 3. 组件识别
 识别 Button、ScrollView、ProgressBar 等 UI 组件模式

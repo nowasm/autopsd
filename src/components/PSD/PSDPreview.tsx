@@ -1,7 +1,8 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react'
-import { ZoomIn, ZoomOut, Maximize2, Move, RotateCcw } from 'lucide-react'
+import { ZoomIn, ZoomOut, Maximize2, Move, RotateCcw, EyeOff } from 'lucide-react'
 import { usePsdStore, useSelectedLayers } from '../../store/psdStore'
-import { generateCompositeImageWithVisibility, isLayerEffectivelyVisible } from '../../core/psd/parser'
+import { isLayerEffectivelyVisible } from '../../core/psd/parser'
+import type { LayerInfo } from '../../core/psd/types'
 
 export function PSDPreview() {
   const document = usePsdStore((state) => state.document)
@@ -14,55 +15,32 @@ export function PSDPreview() {
   // 跟踪当前加载的文档ID，用于判断是否需要重新适配视图
   const loadedDocumentRef = useRef<string | null>(null)
 
-  // 获取显示尺寸和坐标缩放比例
-  // 使用 compositeImageSize（如果存在），否则使用文档尺寸
+  // 预览图始终用 ag-psd 给的原图（自带所有 Photoshop 渲染好的效果）。
+  // 切换图层可见性"标记式"展示：隐藏图层在 bbox 上叠虚线框 + 角标，原图本身不动。
   const displaySize = useMemo(() => {
     if (!document) return { width: 0, height: 0 }
-    return document.compositeImageSize ?? { width: document.width, height: document.height }
+    return { width: document.width, height: document.height }
   }, [document])
 
-  // 计算文档坐标到显示坐标的缩放比例
-  const coordScale = useMemo(() => {
-    if (!document) return { x: 1, y: 1 }
-    return {
-      x: displaySize.width / document.width,
-      y: displaySize.height / document.height,
-    }
-  }, [document, displaySize])
+  const compositeImage = document?.compositeImage ?? null
 
-  // 生成图层可见性状态的字符串，用于useMemo依赖
-  const visibilityKey = useMemo(() => {
-    if (!document) return ''
-    const doc = document // 创建局部变量以帮助 TypeScript 推断
-    // 递归收集所有图层的可见性状态
-    function collectVisibility(layers: typeof doc.layers): string {
-      return layers.map(layer => {
-        const children = layer.children ? collectVisibility(layer.children) : ''
-        return `${layer.id}:${layer.visible ? '1' : '0'}${children ? `[${children}]` : ''}`
-      }).join(',')
+  // 收集"用户直接隐藏的子树根"用来画标记。
+  // 父图层若已隐藏，跳过其后代（避免每个叶子都画一个 bbox 形成视觉噪音）。
+  const hiddenMarkers = useMemo(() => {
+    if (!document) return [] as LayerInfo[]
+    const out: LayerInfo[] = []
+    function visit(layers: LayerInfo[]): void {
+      for (const layer of layers) {
+        if (!layer.visible) {
+          out.push(layer)
+          continue // 该图层已隐藏，子节点不再单独标记
+        }
+        if (layer.children) visit(layer.children)
+      }
     }
-    return collectVisibility(doc.layers)
+    visit(document.layers)
+    return out
   }, [document])
-
-  // 根据图层可见性动态生成composite image
-  const compositeImage = useMemo(() => {
-    if (!document) return null
-    
-    // 如果没有原始composite image，返回null
-    if (!document.compositeImage) {
-      return null
-    }
-    
-    try {
-      const generated = generateCompositeImageWithVisibility(document)
-      // 如果生成失败或返回undefined，使用原始composite image
-      return generated || document.compositeImage
-    } catch (error) {
-      console.error('Failed to generate composite image:', error)
-      // 出错时回退到原始composite image
-      return document.compositeImage
-    }
-  }, [document, visibilityKey])
 
   // Fit to container on document load (only when a new document is loaded)
   useEffect(() => {
@@ -226,7 +204,10 @@ export function PSDPreview() {
             src={compositeImage}
             alt="PSD Preview"
             className="block shadow-2xl"
-            // 不设置强制尺寸，使用图片的自然尺寸（与 displaySize 一致）
+            // 强制按文档尺寸显示：若原始合成图自带裁切/缩放（compositeImageSize ≠ doc 尺寸），
+            // CSS 会把它拉伸到 doc 尺寸，与 regen 的画布坐标系保持一致。
+            width={displaySize.width}
+            height={displaySize.height}
             draggable={false}
           />
         ) : (
@@ -244,17 +225,16 @@ export function PSDPreview() {
         {selectedLayers
           .filter((layer) => isLayerEffectivelyVisible(layer)) // 只显示有效可见图层的边框
           .map((layer) => {
-            // 计算裁剪到文档边界内的坐标和尺寸（基于文档坐标系）
+            // 高亮框裁剪到文档边界内（基于文档坐标系，displaySize 即文档尺寸）
             const clampedLeft = Math.max(0, Math.min(layer.left, document.width))
             const clampedTop = Math.max(0, Math.min(layer.top, document.height))
             const clampedRight = Math.max(0, Math.min(layer.right, document.width))
             const clampedBottom = Math.max(0, Math.min(layer.bottom, document.height))
-            
-            // 应用坐标缩放比例，将文档坐标转换为显示坐标
-            const left = clampedLeft * coordScale.x
-            const top = clampedTop * coordScale.y
-            const width = Math.max(1, (clampedRight - clampedLeft) * coordScale.x)
-            const height = Math.max(1, (clampedBottom - clampedTop) * coordScale.y)
+
+            const left = clampedLeft
+            const top = clampedTop
+            const width = Math.max(1, clampedRight - clampedLeft)
+            const height = Math.max(1, clampedBottom - clampedTop)
             
             return (
               <div
@@ -284,49 +264,43 @@ export function PSDPreview() {
               </div>
             )
           })}
-        {/* Hidden layer indicators (show with dashed border) */}
-        {selectedLayers
-          .filter((layer) => !layer.visible)
-          .map((layer) => {
-            // 计算裁剪到文档边界内的坐标和尺寸（基于文档坐标系）
-            const clampedLeft = Math.max(0, Math.min(layer.left, document.width))
-            const clampedTop = Math.max(0, Math.min(layer.top, document.height))
-            const clampedRight = Math.max(0, Math.min(layer.right, document.width))
-            const clampedBottom = Math.max(0, Math.min(layer.bottom, document.height))
-            
-            // 应用坐标缩放比例，将文档坐标转换为显示坐标
-            const left = clampedLeft * coordScale.x
-            const top = clampedTop * coordScale.y
-            const width = Math.max(1, (clampedRight - clampedLeft) * coordScale.x)
-            const height = Math.max(1, (clampedBottom - clampedTop) * coordScale.y)
-            
-            return (
+        {/* Hidden layer indicators —— 所有用户隐藏的图层（不依赖选中状态） */}
+        {hiddenMarkers.map((layer) => {
+          const clampedLeft = Math.max(0, Math.min(layer.left, document.width))
+          const clampedTop = Math.max(0, Math.min(layer.top, document.height))
+          const clampedRight = Math.max(0, Math.min(layer.right, document.width))
+          const clampedBottom = Math.max(0, Math.min(layer.bottom, document.height))
+
+          const left = clampedLeft
+          const top = clampedTop
+          const width = Math.max(1, clampedRight - clampedLeft)
+          const height = Math.max(1, clampedBottom - clampedTop)
+
+          return (
+            <div
+              key={`hidden-${layer.id}`}
+              className="absolute pointer-events-none"
+              style={{
+                left: `${left}px`,
+                top: `${top}px`,
+                width: `${width}px`,
+                height: `${height}px`,
+                border: '2px dashed rgba(148, 163, 184, 0.65)',
+                boxShadow: '0 0 0 1px rgba(15, 23, 42, 0.35)',
+                backgroundColor: 'rgba(15, 23, 42, 0.25)',
+                boxSizing: 'border-box',
+              }}
+            >
               <div
-                key={layer.id}
-                className="absolute pointer-events-none"
-                style={{
-                  left: `${left}px`,
-                  top: `${top}px`,
-                  width: `${width}px`,
-                  height: `${height}px`,
-                  border: '2px dashed rgba(249, 115, 22, 0.5)',
-                  boxShadow: '0 0 0 1px rgba(249, 115, 22, 0.2)',
-                  backgroundColor: 'rgba(249, 115, 22, 0.03)',
-                }}
+                className="absolute top-1 left-1 flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium text-canvas-100 rounded shadow whitespace-nowrap"
+                style={{ background: 'rgba(15, 23, 42, 0.85)' }}
               >
-                {/* Layer name label */}
-                <div
-                  className="absolute -top-6 left-0 px-1.5 py-0.5 text-xs font-medium text-white rounded shadow-sm whitespace-nowrap opacity-70"
-                  style={{
-                    transform: 'translateY(-100%)',
-                    background: 'linear-gradient(135deg, rgba(249, 115, 22, 0.7), rgba(234, 88, 12, 0.7))',
-                  }}
-                >
-                  {layer.name} (隐藏)
-                </div>
+                <EyeOff className="w-3 h-3" />
+                {layer.name}
               </div>
-            )
-          })}
+            </div>
+          )
+        })}
       </div>
 
       {/* Zoom Controls */}

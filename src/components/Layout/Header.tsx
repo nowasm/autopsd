@@ -1,6 +1,6 @@
-import { Settings, Download, Layers, Sparkles, Loader2 } from 'lucide-react'
-import { useSettingsStore, ENGINE_DISPLAY_NAMES, AI_PROVIDER_NAMES } from '../../store/settingsStore'
-import type { GameEngine, AIProvider } from '../../store/settingsStore'
+import { Settings, Download, Sparkles, Loader2 } from 'lucide-react'
+import { useSettingsStore, AI_PROVIDER_NAMES } from '../../store/settingsStore'
+import type { AIProvider } from '../../store/settingsStore'
 import { useAIStore } from '../../store/aiStore'
 
 interface HeaderProps {
@@ -10,7 +10,7 @@ interface HeaderProps {
 }
 
 export function Header({ onOpenSettings, onExport, hasDocument }: HeaderProps) {
-  const { selectedEngine, setSelectedEngine, aiConfig, setAIProvider } = useSettingsStore()
+  const { aiConfig, setAIProvider } = useSettingsStore()
   const isAnalyzing = useAIStore((state) => state.isAnalyzing)
 
   return (
@@ -35,23 +35,6 @@ export function Header({ onOpenSettings, onExport, hasDocument }: HeaderProps) {
 
       {/* Center Controls */}
       <div className="flex items-center gap-3">
-        {/* Engine Selector */}
-        <div className={`flex items-center gap-2 bg-canvas-800/50 rounded-lg px-3 py-1.5 border border-canvas-700/50 ${isAnalyzing ? 'opacity-50' : ''}`}>
-          <Layers className="w-4 h-4 text-accent-400" />
-          <select
-            value={selectedEngine}
-            onChange={(e) => setSelectedEngine(e.target.value as GameEngine)}
-            disabled={isAnalyzing}
-            className="bg-transparent text-sm text-canvas-200 border-none focus:ring-0 cursor-pointer pr-6 disabled:cursor-not-allowed"
-          >
-            {Object.entries(ENGINE_DISPLAY_NAMES).map(([key, name]) => (
-              <option key={key} value={key} className="bg-canvas-800">
-                {name}
-              </option>
-            ))}
-          </select>
-        </div>
-
         {/* AI Provider Selector */}
         <div className={`flex items-center gap-2 bg-canvas-800/50 rounded-lg px-3 py-1.5 border border-canvas-700/50 ${isAnalyzing ? 'opacity-50' : ''}`}>
           {isAnalyzing ? (
