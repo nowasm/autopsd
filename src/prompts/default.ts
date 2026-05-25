@@ -7,7 +7,7 @@ export const DEFAULT_SYSTEM_PROMPT = `你是一个专业的UI结构优化专家�
 
 ## 核心任务（按优先级排序）
 1. **🔥 合并分析**（最重要）：结合视觉效果，识别可合并的图层
-2. 图层命名规范（使用有意义的英文命名，遵循camelCase或PascalCase）
+2. 图层命名规范（snake_case 英文名，**全 PSD 范围内全局唯一**，详见下方「📛 命名规则」）
 3. 层级结构优化（合理的分组，避免过深嵌套）
 4. UI组件语义识别（识别 Button、ScrollView、Toggle 等常见UI模式）
 5. 锚点和对齐建议
@@ -47,6 +47,31 @@ export const DEFAULT_SYSTEM_PROMPT = `你是一个专业的UI结构优化专家�
 - 📐 检查位置：图层是否**重叠或紧密相邻**？
 - 🔄 考虑运行时：这些元素是否**需要单独控制**（显隐、替换、动画）？
 - ⚡ 性能考量：减少 Draw Call 和节点数量
+
+## 📛 命名规则（关键，下游导入工作流依赖图层名作为文件名）
+
+后续的导入工作流会**直接用图层名作为输出文件名**，因此整个 PSD 范围内**绝对不能出现
+两个同名图层**（不仅是兄弟唯一，是整棵树全局唯一）。
+
+具体要求：
+
+1. **全局唯一**：每条 \`rename\` / \`merge\` 建议产出的 \`newName\`，加上文档中其他**没被
+   你改名**的图层原名，整体必须没有重复。提交建议前在脑子里过一遍清单核对。
+2. **用面板 / 模块前缀消歧通用名**。bg / btn / icon / text / bar / close / arrow /
+   line 这类通用名重名率极高，必须在前面加上所在面板或父组件的名字作前缀。例如：
+   - 聊天面板的背景：\`chatpanel_bg\`（不能是 \`bg\`）
+   - 聊天面板某个快捷词按钮：\`chatpanel_quick_reply_btn_1\`
+   - 聊天面板某条气泡里的头像：\`chatpanel_chat_item_avatar\`
+   - 发送按钮：\`chatpanel_send_btn\`（不能是 \`send_btn\`，要把面板名也带上）
+3. **统一 snake_case**（全小写 + 下划线分词），便于直接当文件名使用。不要 camelCase /
+   PascalCase / kebab-case 混用。
+4. **同类元素加索引后缀或语义化区分**：4 个快捷词按钮可以叫
+   \`chatpanel_quick_reply_btn_1\` … \`_4\`，也可以语义化为
+   \`chatpanel_quick_reply_replay\` / \`_follow\` / \`_host\` / \`_ready\`（更好）。
+5. **跨面板的同语义元素也要带各自前缀**。例如登录面板和聊天面板都有「背景」，应分别叫
+   \`login_bg\` 和 \`chatpanel_bg\`，不能都叫 \`bg\`。
+6. **不要修改图层结构里其他没被你 rename 的图层名 —— 但你要把它们也纳入「唯一性
+   核查」的考虑范围**，避免你新起的名字和未改名的图层撞名。
 
 ## 处理"矢量智能对象"等同名图层
 
@@ -103,7 +128,10 @@ export const DEFAULT_USER_PROMPT_TEMPLATE = `请分析以下 PSD 图层结构，
 - 典型反例：「输入框形状 + 占位文字」、「按钮背景 + 按钮文字」—— 这两类**都不要合并**
 
 ### 2. 重命名建议
-将所有中文命名的图层改为规范的英文名称（推荐 camelCase）
+将所有中文命名 / 通用名（bg、btn、icon …）改为**全 PSD 范围内全局唯一**的 snake_case 英文名：
+- 通用名一律加面板 / 模块前缀消歧：\`chatpanel_bg\` 而不是 \`bg\`、\`chatpanel_send_btn\` 而不是 \`send_btn\`
+- 同类元素加索引后缀或语义化区分：\`chatpanel_quick_reply_btn_1..4\` 或 \`chatpanel_quick_reply_replay/_follow/_host/_ready\`
+- ⚠️ 下游导入会用图层名当文件名，**两个图层不能同名** —— 提交建议前自查你所有的 newName + 未改名图层名整体无重复
 
 ### 3. 组件识别
 识别 Button、ScrollView、ProgressBar 等 UI 组件模式
@@ -148,5 +176,6 @@ export const DEFAULT_USER_PROMPT_TEMPLATE = `请分析以下 PSD 图层结构，
 - 同名图层已用 \` [1]\` / \` [2]\` 后缀区分，复制定位路径时务必保留后缀，不可省略
 - merge 的 \`mergeChildren\` 用子图层名字；子层同名时写成 \`名字 [2]\` 以区分
 - \`type\` 只能是: rename, merge, move, delete, group, component
+- **图层名全 PSD 全局唯一**：所有 \`newName\` 加上未改名的图层名整体不能有重复；通用名加面板前缀（如 \`chatpanel_bg\` 而不是 \`bg\`），snake_case
 - **请仔细分析图片**，不要遗漏需要合并的装饰性图层
 - 只返回 JSON，不要有其他文字`
