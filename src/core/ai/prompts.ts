@@ -1,6 +1,11 @@
 import type { PsdDocument } from '../psd/types'
 import { layersToTextTree, countLayers } from '../psd/parser'
-import { getEffectivePrompts, type PromptConfig } from '../../prompts'
+import {
+  getEffectivePrompts,
+  DEFAULT_FUNCTIONAL_SPEC_SYSTEM_PROMPT,
+  DEFAULT_FUNCTIONAL_SPEC_USER_PROMPT_TEMPLATE,
+  type PromptConfig,
+} from '../../prompts'
 
 /**
  * Generate a compressed thumbnail from base64 image
@@ -77,5 +82,22 @@ export function buildPrompts(
   return {
     systemPrompt: buildSystemPrompt(eff.systemPrompt),
     userPrompt: buildUserPrompt(eff.userPromptTemplate, document),
+  }
+}
+
+/**
+ * 构建「UI 功能实装」提示词 —— 用于在导出界面生成可喂给代码生成 AI 的实装规范。
+ * 直接用代码里的默认模板，不走用户自定义（这套提示词面向程序员而不是命名规范，
+ * 不需要也不应该让用户随便改）。
+ */
+export function buildFunctionalSpecPrompts(
+  document: PsdDocument
+): { systemPrompt: string; userPrompt: string } {
+  return {
+    systemPrompt: DEFAULT_FUNCTIONAL_SPEC_SYSTEM_PROMPT,
+    userPrompt: buildUserPrompt(
+      DEFAULT_FUNCTIONAL_SPEC_USER_PROMPT_TEMPLATE,
+      document
+    ),
   }
 }

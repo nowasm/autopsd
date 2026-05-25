@@ -17,7 +17,12 @@ interface AIState {
   analysisError: string | null
   lastAnalysisTime: number | null
   rawResponse: string | null
-  
+
+  // 「UI 功能实装提示词」生成状态
+  functionalSpec: string | null
+  isGeneratingSpec: boolean
+  specError: string | null
+
   // 调试面板状态
   debugPanelOpen: boolean
   debugLogs: DebugLogEntry[]
@@ -30,7 +35,13 @@ interface AIState {
   ignoreSuggestion: (id: string) => void
   clearSuggestions: () => void
   setRawResponse: (response: string | null) => void
-  
+
+  // 功能实装提示词 Actions
+  setFunctionalSpec: (spec: string | null) => void
+  setGeneratingSpec: (b: boolean) => void
+  setSpecError: (e: string | null) => void
+  clearFunctionalSpec: () => void
+
   // 调试面板 Actions
   setDebugPanelOpen: (open: boolean) => void
   addDebugLog: (log: Omit<DebugLogEntry, 'id' | 'timestamp'>) => void
@@ -43,6 +54,9 @@ export const useAIStore = create<AIState>((set) => ({
   analysisError: null,
   lastAnalysisTime: null,
   rawResponse: null,
+  functionalSpec: null,
+  isGeneratingSpec: false,
+  specError: null,
   debugPanelOpen: false,
   debugLogs: [],
 
@@ -81,7 +95,21 @@ export const useAIStore = create<AIState>((set) => ({
     }),
 
   setRawResponse: (rawResponse) => set({ rawResponse }),
-  
+
+  setFunctionalSpec: (functionalSpec) =>
+    set({ functionalSpec, isGeneratingSpec: false, specError: null }),
+
+  setGeneratingSpec: (isGeneratingSpec) =>
+    set((state) => ({
+      isGeneratingSpec,
+      specError: isGeneratingSpec ? null : state.specError,
+    })),
+
+  setSpecError: (specError) => set({ specError, isGeneratingSpec: false }),
+
+  clearFunctionalSpec: () =>
+    set({ functionalSpec: null, specError: null, isGeneratingSpec: false }),
+
   setDebugPanelOpen: (debugPanelOpen) => set({ debugPanelOpen }),
   
   addDebugLog: (log) =>

@@ -241,7 +241,15 @@ ${completeSuggestions.map(s => '    ' + s).join(',\n')}
       // Fall through to error
     }
     
-    throw new Error('AI返回的格式无法解析。响应可能被截断，请尝试增加 max_tokens 或简化请求内容。')
+    // 非 JSON 响应（如自由文本 / Markdown）不视为致命错误 —— 这条路径也
+    // 被「UI 功能实装提示词」等期望 Markdown 输出的功能复用，原始内容通过
+    // rawContent 返回，调用方按需取用。
+    console.warn('[parseAIResponse] AI 响应不是合法 JSON，按纯文本返回 rawContent')
+    return {
+      suggestions: [],
+      summary: undefined,
+      rawContent: content,
+    }
   }
 }
 

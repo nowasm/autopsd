@@ -107,9 +107,10 @@ export const usePsdStore = create<PsdState>((set, get) => ({
   error: null,
 
   setDocument: (doc) => {
-    // 清除上一次的AI建议
+    // 清除上一次的 AI 建议 + 功能实装提示词
     useAIStore.getState().clearSuggestions()
-    
+    useAIStore.getState().clearFunctionalSpec()
+
     set({
       document: doc,
       selectedLayerIds: [],
