@@ -133,7 +133,23 @@ export function claudeCliPlugin(): Plugin {
             return
           }
 
-          let userPrompt = body.userPrompt
+          // 把 systemPrompt 折进 userPrompt 一起从 stdin 喂给 claude。
+          //
+          // 为什么不再用 --append-system-prompt：spawn 在 Windows 上要 shell:true
+          // 才能跑 claude.cmd shim，shell:true 会让整条命令交给 cmd.exe 解析；
+          // 一旦 systemPrompt 里有 `|`（Markdown 表格）或 `<` / `>` （占位符 /
+          // 重定向符），cmd.exe 会把它们解释成管道 / 重定向，命令瞬间被腰斩，
+          // Claude CLI 收到的就是残废 argv，最终打出
+          // 「Commands are in the form `/command [args]`」。
+          //
+          // stdin 走原始字节流、不经过任何 shell 解析，长 prompt 想怎么写都行。
+          const promptParts: string[] = []
+          if (body.systemPrompt) {
+            promptParts.push(body.systemPrompt)
+            promptParts.push('---')
+          }
+          promptParts.push(body.userPrompt)
+          let userPrompt = promptParts.join('\n\n')
 
           if (body.imageBase64) {
             tempImagePath = await writeTempImage(body.imageBase64, body.imageMime || 'image/png')
@@ -145,9 +161,6 @@ export function claudeCliPlugin(): Plugin {
 
           if (body.model) {
             args.push('--model', body.model)
-          }
-          if (body.systemPrompt) {
-            args.push('--append-system-prompt', body.systemPrompt)
           }
           if (tempImagePath) {
             args.push('--permission-mode', body.permissionMode || 'bypassPermissions')
