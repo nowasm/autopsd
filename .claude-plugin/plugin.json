@@ -1,0 +1,11 @@
+{
+  "name": "autopsd",
+  "displayName": "autopsd",
+  "description": "AI-assisted PSD layer cleanup + UI implementation spec generator. Calls the local `autopsd` CLI.",
+  "version": "1.1.0",
+  "author": {
+    "name": "autopsd"
+  },
+  "homepage": "https://github.com/yourusername/autopsd",
+  "repository": "https://github.com/yourusername/autopsd"
+}

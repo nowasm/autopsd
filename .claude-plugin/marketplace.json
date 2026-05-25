@@ -1,0 +1,16 @@
+{
+  "name": "autopsd",
+  "owner": {
+    "name": "autopsd",
+    "url": "https://github.com/yourusername/autopsd"
+  },
+  "plugins": [
+    {
+      "name": "autopsd",
+      "source": ".",
+      "description": "AI-assisted PSD layer cleanup + UI implementation spec generator (drives the local `autopsd` CLI).",
+      "version": "1.1.0",
+      "homepage": "https://github.com/yourusername/autopsd"
+    }
+  ]
+}

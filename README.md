@@ -1,49 +1,105 @@
-# AutoPSD - AI 辅助 PSD 图层重命名
+# AutoPSD — AI 辅助 PSD 图层整理 + 实装规范生成
 
-一个基于 Web 的 PSD 工具，集成 AI 分析能力，专注于**图层重命名和合并**两类结构整理操作；调整完成后可另存为新的 PSD 文件。
+一个 PSD 工具，集成 AI 分析能力，专注于**图层重命名 / 合并**这两类结构整理操作，并能基于设计图 + 图层结构产出可直接喂给「代码生成 AI」的 **UI 功能实装规范**。
+
+提供两种用法：
+
+- **Web UI**（开发体验）：浏览器里上传、可视化预览、AI 分析、逐条审阅建议、另存 PSD。
+- **CLI**（自动化 / 集成 / AI Agent 编排）：`autopsd rename / spec / auto`，把整个流程跑成命令，可纳入脚本和 Claude Code 工作流。
 
 ![AutoPSD Preview](docs/preview.png)
 
 ## 功能特性
 
 ### 核心功能
-- **PSD 解析**: 完整解析 PSD 文件结构，包括图层、组、文本、形状等
-- **可视化预览**: 实时预览 PSD 合成效果，支持缩放和拖拽
-- **图层管理**: 图层树展示、搜索、重命名、删除等操作
-- **AI 智能分析**: 一键提交给 AI 分析，获取重命名 / 合并 / 分组等结构优化建议
-- **另存 PSD**: 把修改后的图层结构写回为一个新的 .psd 文件
+- **PSD 解析**：完整解析 PSD 结构，含图层 / 组 / 文本 / 形状 / 图层样式
+- **可视化预览**：实时从图层树重渲（支持投影 / 描边 / 内阴影 / 颜色叠加 / 外发光），缩放拖拽
+- **图层管理**：图层树展示、搜索、重命名、删除
+- **AI 智能分析**：基于设计图 + 图层结构产出 rename / merge / group 建议，按稳定 id 应用、不受同名兄弟影响
+- **真合并**：合并源图层的像素到一张新 canvas，不只是结构上的归并
+- **另存 PSD**：保留原图层样式 / 文字 / 矢量 / 蒙版，按用户编辑过的结构重新写出
+- **UI 实装规范生成**：八节固定 Markdown（页面用途 / 组件清单 / 交互 / 校验 / 状态流转 / 边界 / UI-UX / 待澄清）
 
 ### AI 集成
-- 远程 API: OpenAI / Claude / Gemini / GLM / 豆包 / Kimi / 自定义 OpenAI 兼容
-- 本地 CLI: **Claude CLI**（通过 Vite 中间件调用本机 `claude` 命令行，无需 API Key）
+- 远程 API：OpenAI / Claude / Gemini / GLM / 豆包 / Kimi / 自定义 OpenAI 兼容
+- 本地 CLI：**Claude CLI**（直接 spawn 本机 `claude`，无需 API Key；CLI 模式下也走同一份代码）
 - 可自定义系统提示词和用户提示词模板
 
-## 快速开始
+## CLI 用法（推荐用于自动化）
 
 ### 安装
 
 ```bash
-# 克隆项目
+# 全局（推荐）
+npm install -g autopsd
+
+# 或者无需安装直接跑
+npx autopsd ...
+
+# 或从源码（本仓库内）
+npm install
+npm run build:cli
+node dist-cli/cli.js ...
+```
+
+### 三个命令
+
+```bash
+# 1) AI 整理图层并另存为新 PSD
+autopsd rename design.psd -o design.cleaned.psd
+
+# 2) 生成 UI 功能实装规范（Markdown）
+autopsd spec design.psd -o design.spec.md
+# 或者管道给下游代码生成 AI
+autopsd spec design.psd | claude -p "请按上面规范生成 Cocos Prefab 代码"
+
+# 3) 一次性整理 + 生成规范
+autopsd auto design.psd --out-psd design.cleaned.psd --out-spec design.spec.md
+```
+
+### 通用选项
+
+| flag | 含义 | 默认 |
+| --- | --- | --- |
+| `--provider <name>` | `openai` / `claude` / `claude-cli` / `gemini` / `glm` / `doubao` / `kimi` / `custom` | `claude-cli` |
+| `--api-key <key>` | 远程 API key（也可读 `AUTOPSD_API_KEY` 环境变量；`claude-cli` 不需要） | (none) |
+| `--api-endpoint <url>` | 覆盖默认 endpoint | provider 默认 |
+| `--model <name>` | 模型名 | provider 默认 |
+| `--cli-path <path>` | `claude` 可执行文件路径（仅 `--provider claude-cli`） | `claude` |
+| `-v, --verbose` | 进度信息打到 stderr | off |
+
+`rename` 还支持 `--dry-run`（只看建议、不写文件）和 `--json`（建议以 JSON 输出到 stdout，便于 Agent 解析）。
+
+### Claude Code 插件
+
+本仓库同时是一个 Claude Code 插件 —— 装好之后 Claude Code 就知道何时调用本工具：
+
+```
+/plugin marketplace add yourusername/autopsd
+/plugin install autopsd@autopsd
+```
+
+之后你只需要说「帮我整理一下 design.psd 然后生成实装文档」，Claude Code 会自动跑 `autopsd auto` 并把产物交给你。插件假设 `autopsd` 已经在 PATH 上。
+
+## Web UI 用法
+
+```bash
+# 克隆 + 安装
 git clone https://github.com/yourusername/autopsd.git
-
-# 进入目录
 cd autopsd
-
-# 安装依赖
 npm install
 
 # 启动开发服务器
 npm run dev
 ```
 
-### 使用方法
+打开浏览器后：
 
-1. **打开PSD文件**: 拖放PSD文件到预览区域，或点击"打开"按钮选择文件
-2. **配置AI**: 点击设置按钮，配置AI服务商和API Key
-3. **选择引擎**: 在顶部选择目标游戏引擎
-4. **AI分析**: 点击"发送给AI分析"按钮，AI会返回优化建议
-5. **应用建议**: 查看建议列表，选择性应用或忽略
-6. **导出资源**: 点击导出按钮，选择需要的输出格式
+1. **打开 PSD**：拖放或点「打开」选择文件
+2. **配置 AI**：右上设置按钮，选 provider + 填 API Key（claude-cli 模式不需要 key）
+3. **AI 分析**：点「发送给 AI 分析」生成 rename / merge / group 建议
+4. **逐条审阅**：每条建议可单独应用 / 忽略，可批量「应用全部」，也可打开 Diff 模态预览
+5. **导出**：「导出」对话框里既能另存新 PSD，也能生成「AI 编码提示词」Markdown
 
 ## 技术栈
 
