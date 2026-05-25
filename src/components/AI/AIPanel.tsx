@@ -8,7 +8,7 @@ import { DebugPanel } from './DebugPanel'
 import { DiffModal } from './DiffModal'
 import { getAdapter } from '../../core/ai/bridge'
 import { buildPrompts } from '../../core/ai/prompts'
-import { applySuggestion } from '../../core/transform/operations'
+import { applySuggestion, resolveSuggestionTargets } from '../../core/transform/operations'
 
 export function AIPanel() {
   const [showRawResponse, setShowRawResponse] = useState(false)
@@ -111,8 +111,15 @@ export function AIPanel() {
         },
       })
 
+      // 立即把 AI 返回的 target/路径解析成稳定的图层 id —— 此时图层树
+      // 尚未被任何建议修改，解析结果在后续应用中始终有效。
+      const resolvedSuggestions = resolveSuggestionTargets(
+        response.suggestions,
+        document.layers
+      )
+
       setRawResponse(response.rawContent)
-      setSuggestions(response.suggestions)
+      setSuggestions(resolvedSuggestions)
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : '分析失败，请检查API配置'
       

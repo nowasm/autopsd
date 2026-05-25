@@ -3,6 +3,7 @@ import { useState, useMemo } from 'react'
 import { usePsdStore, useSelectedLayers } from '../../store/psdStore'
 import { LayerItem } from './LayerItem'
 import { flattenLayers } from '../../core/psd/parser'
+import type { LayerInfo } from '../../core/psd/types'
 
 export function LayerTree() {
   const document = usePsdStore((state) => state.document)
@@ -26,7 +27,7 @@ export function LayerTree() {
     )
 
     // Include parents of matching layers
-    function includeParents(layers: typeof document.layers): typeof document.layers {
+    function includeParents(layers: LayerInfo[]): LayerInfo[] {
       return layers
         .map((layer) => {
           if (matchingIds.has(layer.id)) {
@@ -52,7 +53,7 @@ export function LayerTree() {
     const newExpanded = !allExpanded
     setAllExpanded(newExpanded)
 
-    function updateExpanded(layers: typeof document.layers): typeof document.layers {
+    function updateExpanded(layers: LayerInfo[]): LayerInfo[] {
       return layers.map((layer) => ({
         ...layer,
         expanded: newExpanded,

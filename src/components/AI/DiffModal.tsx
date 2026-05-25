@@ -1,8 +1,7 @@
 import { useState, useMemo } from 'react'
 import { X, Edit3, Trash2, Move, FolderPlus, Layers, ArrowRight, ChevronDown, ChevronRight } from 'lucide-react'
 import type { LayerInfo, AISuggestion } from '../../core/psd/types'
-import { applySuggestion } from '../../core/transform/operations'
-import { flattenLayers } from '../../core/psd/parser'
+import { findLayerById, resolveLayerLocator } from '../../core/psd/parser'
 
 interface DiffModalProps {
   isOpen: boolean
@@ -30,8 +29,10 @@ function computeDiff(
   const diffs: DiffItem[] = []
 
   for (const suggestion of pendingSuggestions) {
-    const originalFlat = flattenLayers(originalLayers)
-    const originalLayer = originalFlat.find(l => l.path === suggestion.target)
+    // 优先用解析好的 targetId 定位，避免同名图层路径冲突
+    const originalLayer = suggestion.targetId
+      ? findLayerById(originalLayers, suggestion.targetId)
+      : resolveLayerLocator(originalLayers, suggestion.target)
 
     switch (suggestion.type) {
       case 'rename': {

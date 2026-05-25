@@ -78,6 +78,12 @@ export interface AISuggestion {
   confidence?: number
   /** 建议的组件类型 (用于 component 类型建议) */
   suggestComponent?: CocosComponentType
+  /** 解析后的目标图层 id —— 生成建议时一次性解析，应用时按 id 操作（路径会随重命名失效） */
+  targetId?: string
+  /** merge / group: 解析后待处理的图层 id 列表 */
+  mergeIds?: string[]
+  /** move: 解析后的目标父组 id（空串表示根级） */
+  moveToId?: string
   applied?: boolean
   ignored?: boolean
 }

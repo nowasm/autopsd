@@ -96,9 +96,9 @@ export const DEFAULT_USER_PROMPT_TEMPLATE = `请分析以下 PSD 图层结构，
   "suggestions": [
     {
       "type": "merge",
-      "target": "父级组的路径",
+      "target": "父级组行尾 «...» 中的定位路径",
       "action": {
-        "mergeChildren": ["矢量智能对象", "矢量智能对象"],
+        "mergeChildren": ["子图层名字", "同名子层写成 名字 [2]"],
         "newName": "spBackground"
       },
       "confidence": 0.9,
@@ -106,7 +106,7 @@ export const DEFAULT_USER_PROMPT_TEMPLATE = `请分析以下 PSD 图层结构，
     },
     {
       "type": "rename",
-      "target": "当前图层的完整路径",
+      "target": "当前图层行尾 «...» 中的定位路径",
       "action": { "newName": "btnSubmit" },
       "confidence": 0.95,
       "suggestComponent": "Button",
@@ -115,7 +115,7 @@ export const DEFAULT_USER_PROMPT_TEMPLATE = `请分析以下 PSD 图层结构，
   ],
   "componentSuggestions": [
     {
-      "target": "按钮组/确认按钮",
+      "target": "该组件行尾 «...» 中的定位路径",
       "component": "Button",
       "confidence": 0.95,
       "reason": "包含背景图和文本，符合按钮模式"
@@ -126,7 +126,9 @@ export const DEFAULT_USER_PROMPT_TEMPLATE = `请分析以下 PSD 图层结构，
 \`\`\`
 
 **重要**：
-- \`target\` 必须是上面图层结构中**实际存在的图层路径**
+- 图层结构里每一行结尾的 «...» 是该图层的**唯一定位路径**，\`target\` 必须**原样复制**书名号里的内容（不含 « »），系统据此精确定位节点
+- 同名图层已用 \` [1]\` / \` [2]\` 后缀区分，复制定位路径时务必保留后缀，不可省略
+- merge 的 \`mergeChildren\` 用子图层名字；子层同名时写成 \`名字 [2]\` 以区分
 - \`type\` 只能是: rename, merge, move, delete, group, component
 - **请仔细分析图片**，不要遗漏需要合并的装饰性图层
 - 只返回 JSON，不要有其他文字`

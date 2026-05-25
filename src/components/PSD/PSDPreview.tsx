@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { ZoomIn, ZoomOut, Maximize2, Move, RotateCcw, EyeOff } from 'lucide-react'
 import { usePsdStore, useSelectedLayers } from '../../store/psdStore'
-import { isLayerEffectivelyVisible } from '../../core/psd/parser'
+import { isLayerEffectivelyVisible, renderDocumentComposite } from '../../core/psd/parser'
 import type { LayerInfo } from '../../core/psd/types'
 
 export function PSDPreview() {
@@ -15,14 +15,23 @@ export function PSDPreview() {
   // 跟踪当前加载的文档ID，用于判断是否需要重新适配视图
   const loadedDocumentRef = useRef<string | null>(null)
 
-  // 预览图始终用 ag-psd 给的原图（自带所有 Photoshop 渲染好的效果）。
-  // 切换图层可见性"标记式"展示：隐藏图层在 bbox 上叠虚线框 + 角标，原图本身不动。
+  // 预览图实时从「修改后的图层树」重新合成 —— 重命名 / 合并 / 删除 / 显隐
+  // 都会立即反映到画面。隐藏图层仍叠虚线框 + 角标，标出其原本位置。
   const displaySize = useMemo(() => {
     if (!document) return { width: 0, height: 0 }
     return { width: document.width, height: document.height }
   }, [document])
 
-  const compositeImage = document?.compositeImage ?? null
+  // 每当图层树变化（document 引用改变）就重新合成预览图；
+  // 单纯切换选中状态不会改变 document 引用，因此不会触发重渲。
+  const compositeImage = useMemo(() => {
+    if (!document) return null
+    return (
+      renderDocumentComposite(document.layers, document.width, document.height) ??
+      document.compositeImage ??
+      null
+    )
+  }, [document])
 
   // 收集"用户直接隐藏的子树根"用来画标记。
   // 父图层若已隐藏，跳过其后代（避免每个叶子都画一个 bbox 形成视觉噪音）。
