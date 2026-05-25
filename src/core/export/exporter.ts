@@ -29,7 +29,8 @@ function rebuildPsdLayer(layer: LayerInfo): AgPsdLayer {
 
   psdLayer.name = layer.name
   psdLayer.hidden = !layer.visible
-  psdLayer.opacity = Math.round(layer.opacity * 255)
+  // ag-psd v29 期望 Layer.opacity ∈ [0, 1]，直接传递即可
+  psdLayer.opacity = layer.opacity
   psdLayer.blendMode = layer.blendMode as AgPsdLayer['blendMode']
   psdLayer.left = layer.left
   psdLayer.top = layer.top

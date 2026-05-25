@@ -95,7 +95,8 @@ function parseLayer(
     name,
     type: getLayerType(layer),
     visible: !layer.hidden,
-    opacity: layer.opacity !== undefined ? layer.opacity / 255 : 1,
+    // ag-psd v29 起 Layer.opacity 已经归一化到 0-1，直接透传即可
+    opacity: layer.opacity ?? 1,
     blendMode: layer.blendMode || 'normal',
     left,
     top,

@@ -410,7 +410,8 @@ function buildMergedLayer(
       bottom,
       canvas: composite.canvas,
       blendMode: 'normal',
-      opacity: 255,
+      // ag-psd v29 的 Layer.opacity ∈ [0, 1]
+      opacity: 1,
     } as unknown as LayerInfo['originalLayer']
     thumbnail = makeThumbnail(composite.canvas)
   } else {
