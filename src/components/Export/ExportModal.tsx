@@ -22,6 +22,7 @@ import {
   buildFunctionalSpecPrompts,
   generateThumbnail,
 } from '../../core/ai/prompts'
+import { getDocumentCompositeForAI } from '../../core/psd/parser'
 
 interface ExportModalProps {
   isOpen: boolean
@@ -91,16 +92,13 @@ export function ExportModal({ isOpen, onClose }: ExportModalProps) {
       const adapter = getAdapter(aiConfig.provider)
       const { systemPrompt, userPrompt } = buildFunctionalSpecPrompts(document)
 
-      // 把合成预览图一起发给 AI —— 视觉信息对功能推断至关重要
+      // 把合成预览图一起发给 AI —— 视觉信息对功能推断至关重要。
+      // 用当前图层树实时合成，避免 PSD 自带合成图为全黑 / 空时把 AI 喂瞎。
       let imageUrl: string | undefined
-      if (document.compositeImage) {
+      const composite = getDocumentCompositeForAI(document)
+      if (composite) {
         try {
-          imageUrl = await generateThumbnail(
-            document.compositeImage,
-            1024,
-            1024,
-            0.85
-          )
+          imageUrl = await generateThumbnail(composite, 1024, 1024, 0.85)
         } catch (err) {
           console.warn('生成缩略图失败，将不发送图片:', err)
         }

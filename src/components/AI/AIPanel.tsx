@@ -59,12 +59,15 @@ export function AIPanel() {
 
       const { systemPrompt, userPrompt } = buildPrompts(promptConfig, document)
 
-      // Generate thumbnail from composite image if available
+      // 取一张反映当前编辑状态的合成图（PSD 自带合成图可能为全黑 / 空，
+      // 而当前图层树重渲出来的图永远是最新且非空的）
       let imageUrl: string | undefined
-      if (document.compositeImage) {
+      const { getDocumentCompositeForAI } = await import('../../core/psd/parser')
+      const composite = getDocumentCompositeForAI(document)
+      if (composite) {
         try {
           const { generateThumbnail } = await import('../../core/ai/prompts')
-          imageUrl = await generateThumbnail(document.compositeImage, 1024, 1024, 0.85)
+          imageUrl = await generateThumbnail(composite, 1024, 1024, 0.85)
         } catch (error) {
           console.warn('Failed to generate thumbnail, proceeding without image:', error)
         }

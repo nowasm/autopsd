@@ -290,6 +290,28 @@ export function resolveLayerLocator(
 }
 
 /**
+ * 拿一张可发给 AI 视觉分析的合成图（PNG dataURL）。
+ *
+ * 优先用当前图层树**实时合成**（反映重命名 / 合并 / 显隐等编辑后的真实状态），
+ * 重渲失败时退回 parse 阶段从 PSD 文件里读到的 psd.canvas。
+ *
+ * 为什么不只用 doc.compositeImage：ag-psd 给的 psd.canvas 来自 PSD 文件
+ * 里**保存的合成图**，有些导出环境（Photoshop 没勾「最大兼容」、Affinity /
+ * Krita 之类的第三方导出）会写一张全黑或全透明的占位图。这时如果直接拿这个
+ * 喂给 AI，等于让 AI 闭着眼睛工作。重渲是从每层 canvas 自己合的，layer 数据
+ * 本身没问题就一定能出图。
+ */
+export function getDocumentCompositeForAI(doc: PsdDocument): string | undefined {
+  try {
+    const rendered = renderDocumentComposite(doc.layers, doc.width, doc.height)
+    if (rendered) return rendered
+  } catch (err) {
+    console.warn('[getDocumentCompositeForAI] 重渲失败，回退到 PSD 自带合成图:', err)
+  }
+  return doc.compositeImage
+}
+
+/**
  * 把图层树渲染成给 AI 看的文本树。每行结尾的 «...» 是该图层的
  * 唯一定位路径 —— AI 必须原样复制它作为建议的 target。
  */
