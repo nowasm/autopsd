@@ -224,23 +224,40 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                     )}
                   </div>
 
+                  {/* useCustom: false 时显示代码里的最新 DEFAULT；不直接读 promptConfig.systemPrompt，
+                      避免被 localStorage 里旧版默认值的快照「冻住」。 */}
                   <PromptEditor
                     label="系统提示词"
-                    value={promptConfig.systemPrompt}
+                    value={
+                      promptConfig.useCustom
+                        ? promptConfig.systemPrompt
+                        : DEFAULT_SYSTEM_PROMPT
+                    }
                     onChange={(prompt) => setSystemPrompt(prompt)}
                     onReset={() => resetPrompt()}
                     help="定义 AI 的角色与行为规范"
-                    isModified={promptConfig.systemPrompt !== DEFAULT_SYSTEM_PROMPT}
+                    isModified={
+                      promptConfig.useCustom &&
+                      promptConfig.systemPrompt !== DEFAULT_SYSTEM_PROMPT
+                    }
                   />
 
                   <div className="mt-4">
                     <PromptEditor
                       label="用户提示词模板"
-                      value={promptConfig.userPromptTemplate}
+                      value={
+                        promptConfig.useCustom
+                          ? promptConfig.userPromptTemplate
+                          : DEFAULT_USER_PROMPT_TEMPLATE
+                      }
                       onChange={(template) => setUserPromptTemplate(template)}
                       onReset={() => resetPrompt()}
                       help="每次分析时发送给 AI 的具体请求模板"
-                      isModified={promptConfig.userPromptTemplate !== DEFAULT_USER_PROMPT_TEMPLATE}
+                      isModified={
+                        promptConfig.useCustom &&
+                        promptConfig.userPromptTemplate !==
+                          DEFAULT_USER_PROMPT_TEMPLATE
+                      }
                     />
                   </div>
                 </div>

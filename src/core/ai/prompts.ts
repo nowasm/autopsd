@@ -1,6 +1,6 @@
 import type { PsdDocument } from '../psd/types'
 import { layersToTextTree, countLayers } from '../psd/parser'
-import type { PromptConfig } from '../../prompts'
+import { getEffectivePrompts, type PromptConfig } from '../../prompts'
 
 /**
  * Generate a compressed thumbnail from base64 image
@@ -65,14 +65,17 @@ export function buildSystemPrompt(customPrompt: string): string {
 }
 
 /**
- * 用当前的提示词配置构建系统/用户提示词
+ * 用当前的提示词配置构建系统/用户提示词。
+ * 通过 getEffectivePrompts 解析，保证 useCustom: false 时永远拿到最新的
+ * 代码默认值，而不是 localStorage 里持久化的旧快照。
  */
 export function buildPrompts(
   promptConfig: PromptConfig,
   document: PsdDocument
 ): { systemPrompt: string; userPrompt: string } {
+  const eff = getEffectivePrompts(promptConfig)
   return {
-    systemPrompt: buildSystemPrompt(promptConfig.systemPrompt),
-    userPrompt: buildUserPrompt(promptConfig.userPromptTemplate, document),
+    systemPrompt: buildSystemPrompt(eff.systemPrompt),
+    userPrompt: buildUserPrompt(eff.userPromptTemplate, document),
   }
 }
