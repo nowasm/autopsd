@@ -1,15 +1,32 @@
 {
   "name": "autopsd",
-  "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
+  "description": "AI 辅助的 PSD 图层重命名 / 合并 + UI 功能实装规范生成器（CLI + Web）",
+  "license": "MIT",
+  "bin": {
+    "autopsd": "dist-cli/cli.js"
+  },
+  "files": [
+    "dist-cli",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "build:cli": "tsup",
+    "cli": "tsx src/cli/index.ts",
+    "prepublishOnly": "npm run build:cli"
+  },
+  "engines": {
+    "node": ">=20"
   },
   "dependencies": {
+    "@napi-rs/canvas": "^0.1.100",
     "ag-psd": "^29.0.0",
+    "commander": "^12.1.0",
     "jszip": "^3.10.1",
     "lucide-react": "^0.453.0",
     "react": "^18.3.1",
@@ -17,12 +34,15 @@
     "zustand": "^5.0.0"
   },
   "devDependencies": {
+    "@types/node": "^20.19.41",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.3",
     "autoprefixer": "^10.4.20",
     "postcss": "^8.4.47",
     "tailwindcss": "^3.4.14",
+    "tsup": "^8.5.1",
+    "tsx": "^4.22.3",
     "typescript": "^5.6.3",
     "vite": "^5.4.10"
   }
