@@ -1,6 +1,7 @@
 import { readPsd, type Layer as AgPsdLayer, type Psd as AgPsd } from 'ag-psd'
 import type { LayerInfo, PsdDocument } from './types'
 import { applyLayerEffects, hasRenderableEffects } from './effects'
+import { createCanvas } from '../canvas/factory'
 
 let layerIdCounter = 0
 
@@ -36,9 +37,7 @@ function generateThumbnail(layer: AgPsdLayer, maxSize = 48): string | undefined 
 
   if (thumbWidth <= 0 || thumbHeight <= 0) return undefined
 
-  const thumbCanvas = document.createElement('canvas')
-  thumbCanvas.width = thumbWidth
-  thumbCanvas.height = thumbHeight
+  const thumbCanvas = createCanvas(thumbWidth, thumbHeight)
   const ctx = thumbCanvas.getContext('2d')
   if (!ctx) return undefined
 
@@ -149,11 +148,17 @@ function generateCompositeImage(psd: AgPsd): CompositeImageResult | undefined {
   }
 }
 
-export async function parsePsdFile(file: File): Promise<PsdDocument> {
+/**
+ * 共用核心解析逻辑：接收原始 PSD 字节 + 文件名，输出标准化 PsdDocument。
+ * 浏览器侧的 parsePsdFile 和 Node CLI 侧的 parsePsdBuffer 都走这里。
+ */
+export async function parsePsdBuffer(
+  arrayBuffer: ArrayBuffer,
+  fileName: string
+): Promise<PsdDocument> {
   // Reset layer ID counter for each new file
   layerIdCounter = 0
 
-  const arrayBuffer = await file.arrayBuffer()
   const psd = readPsd(arrayBuffer, {
     skipThumbnail: false,
     skipCompositeImageData: false,
@@ -178,8 +183,12 @@ export async function parsePsdFile(file: File): Promise<PsdDocument> {
     originalPsd: psd,
     compositeImage: compositeResult?.dataUrl,
     compositeImageSize: compositeResult ? { width: compositeResult.width, height: compositeResult.height } : undefined,
-    fileName: file.name,
+    fileName,
   }
+}
+
+export async function parsePsdFile(file: File): Promise<PsdDocument> {
+  return parsePsdBuffer(await file.arrayBuffer(), file.name)
 }
 
 export function flattenLayers(layers: LayerInfo[]): LayerInfo[] {
@@ -374,10 +383,7 @@ const BLEND_MODE_MAP: Record<string, GlobalCompositeOperation> = {
 }
 
 function blankCanvas(w: number, h: number): HTMLCanvasElement {
-  const c = document.createElement('canvas')
-  c.width = w
-  c.height = h
-  return c
+  return createCanvas(w, h)
 }
 
 /** 把单个图层（含子树、含图层样式）画到目标 ctx 上 */
@@ -454,9 +460,7 @@ export function renderDocumentComposite(
   height: number
 ): string | undefined {
   if (width <= 0 || height <= 0) return undefined
-  const canvas = document.createElement('canvas')
-  canvas.width = width
-  canvas.height = height
+  const canvas = createCanvas(width, height)
   const ctx = canvas.getContext('2d')
   if (!ctx) return undefined
   // layers[0] 是最底层，按数组顺序自底向上绘制

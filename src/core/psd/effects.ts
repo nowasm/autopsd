@@ -9,6 +9,7 @@
  * 未支持（成本高、收益低）：斜面浮雕、光泽、渐变 / 图案叠加、内发光。
  */
 import type { LayerEffectsInfo } from 'ag-psd'
+import { createCanvas } from '../canvas/factory'
 
 type Cv = HTMLCanvasElement
 
@@ -35,10 +36,7 @@ const BLEND: Record<string, GlobalCompositeOperation> = {
 }
 
 function newCanvas(w: number, h: number): Cv {
-  const c = document.createElement('canvas')
-  c.width = w
-  c.height = h
-  return c
+  return createCanvas(w, h)
 }
 
 function ctxOf(c: Cv): CanvasRenderingContext2D {

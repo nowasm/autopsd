@@ -1,5 +1,6 @@
 import type { LayerInfo, AISuggestion } from '../psd/types'
 import { findLayerByPath, resolveLayerLocator } from '../psd/parser'
+import { createCanvas } from '../canvas/factory'
 
 /**
  * 递归更新图层及其所有子图层的路径前缀
@@ -320,9 +321,7 @@ function makeThumbnail(source: HTMLCanvasElement, maxSize = 48): string | undefi
   const scale = Math.min(maxSize / source.width, maxSize / source.height, 1)
   const w = Math.max(1, Math.floor(source.width * scale))
   const h = Math.max(1, Math.floor(source.height * scale))
-  const c = document.createElement('canvas')
-  c.width = w
-  c.height = h
+  const c = createCanvas(w, h)
   const ctx = c.getContext('2d')
   if (!ctx) return undefined
   ctx.drawImage(source, 0, 0, w, h)
@@ -370,9 +369,7 @@ function compositeLayers(sources: LayerInfo[]): CompositeResult | null {
   }
   const width = Math.max(1, Math.round(right - left))
   const height = Math.max(1, Math.round(bottom - top))
-  const canvas = document.createElement('canvas')
-  canvas.width = width
-  canvas.height = height
+  const canvas = createCanvas(width, height)
   const ctx = canvas.getContext('2d')
   if (!ctx) return null
   for (const d of draws) {

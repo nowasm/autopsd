@@ -39,7 +39,7 @@ export interface AIAdapter {
   ) => Promise<AIResponse>
 }
 
-async function parseAIResponse(content: string): Promise<AIResponse> {
+export async function parseAIResponse(content: string): Promise<AIResponse> {
   // Try to extract JSON from the response
   let jsonContent = content
 

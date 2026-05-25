@@ -6,6 +6,7 @@ import {
   DEFAULT_FUNCTIONAL_SPEC_USER_PROMPT_TEMPLATE,
   type PromptConfig,
 } from '../../prompts'
+import { createCanvas, loadImage } from '../canvas/factory'
 
 /**
  * Generate a compressed thumbnail from base64 image
@@ -15,40 +16,25 @@ import {
  * @param quality JPEG quality 0-1 (default: 0.8)
  * @returns Compressed base64 data URL
  */
-export function generateThumbnail(
+export async function generateThumbnail(
   dataUrl: string,
   maxWidth = 1024,
   maxHeight = 1024,
   quality = 0.8
 ): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const img = new Image()
-    img.onload = () => {
-      const canvas = document.createElement('canvas')
-      let width = img.width
-      let height = img.height
-
-      if (width > maxWidth || height > maxHeight) {
-        const ratio = Math.min(maxWidth / width, maxHeight / height)
-        width = Math.floor(width * ratio)
-        height = Math.floor(height * ratio)
-      }
-
-      canvas.width = width
-      canvas.height = height
-      const ctx = canvas.getContext('2d')
-      if (!ctx) {
-        reject(new Error('Failed to get canvas context'))
-        return
-      }
-
-      ctx.drawImage(img, 0, 0, width, height)
-      const compressed = canvas.toDataURL('image/jpeg', quality)
-      resolve(compressed)
-    }
-    img.onerror = () => reject(new Error('Failed to load image'))
-    img.src = dataUrl
-  })
+  const img = await loadImage(dataUrl)
+  let width = img.width
+  let height = img.height
+  if (width > maxWidth || height > maxHeight) {
+    const ratio = Math.min(maxWidth / width, maxHeight / height)
+    width = Math.floor(width * ratio)
+    height = Math.floor(height * ratio)
+  }
+  const canvas = createCanvas(width, height)
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('Failed to get canvas context')
+  ctx.drawImage(img, 0, 0, width, height)
+  return canvas.toDataURL('image/jpeg', quality)
 }
 
 export function buildUserPrompt(
