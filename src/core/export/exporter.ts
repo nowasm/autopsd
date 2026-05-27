@@ -1,15 +1,24 @@
-import { writePsd, type Layer as AgPsdLayer } from 'ag-psd'
+import { writePsd, type Layer as AgPsdLayer, type Psd as AgPsd } from 'ag-psd'
 import type { PsdDocument, LayerInfo } from '../psd/types'
 
 /**
  * 将当前图层树重新写出为一个新的 PSD 文件。
- * 关键：保留原图层在 ag-psd 解析时拿到的所有字段（text / vectorMask / vectorStroke /
- * vectorFill / effects / mask / additionalProperties …），只覆盖我们改过的部分
- * （name / visible / opacity / blendMode / 位置 / children）。否则文字层会退化成
- * 像素层、形状层失去矢量信息、样式（投影 / 描边）全丢。
+ *
+ * 字段保留策略：以 ag-psd 解析出的整张原 PSD 为基底,只覆盖我们编辑过的字段
+ * (children + 文档尺寸 / 色彩模式)。这样 imageResources / engineData /
+ * linkedFiles / filterMask / compositorUsed / 顶层 canvas / palette / artboards
+ * 等 ag-psd 解析到但 autopsd 不感知的字段都原样跟着回去。
+ *
+ * 之前 exporter 只透传 width/height/channels/bitsPerChannel/colorMode/children
+ * 5 个字段,把 imageResources 等全扔了 —— Photoshop 打开后能看,但保存时
+ * (依赖 idsSeedNumber / engineData / linkedFiles 等元信息) 会报 "因为程序错误
+ * 无法存储"。layer 级 rebuildPsdLayer 已经走 originalLayer 透传,这次把同样
+ * 的策略推到 Psd 顶层。
  */
 export async function exportPsd(document: PsdDocument): Promise<Blob> {
-  const psdData = {
+  const orig = document.originalPsd
+  const psdData: AgPsd = {
+    ...orig,
     width: document.width,
     height: document.height,
     channels: document.channels,
