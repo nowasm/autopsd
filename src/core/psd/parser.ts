@@ -449,6 +449,25 @@ function drawLayerToCtx(
 }
 
 /**
+ * 把一组子图层（子树，含各自的图层样式 / 矢量渲染）合成到一张
+ * 指定尺寸的画布上并返回。导出阶段「拍平带样式的图层组」时复用它，
+ * 这样组里嵌套的子层样式、子组样式都会被忠实地合成进像素。
+ */
+export function compositeLayers(
+  layers: LayerInfo[],
+  width: number,
+  height: number
+): HTMLCanvasElement {
+  const canvas = createCanvas(width, height)
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return canvas
+  for (const layer of layers) {
+    drawLayerToCtx(ctx, layer, width, height)
+  }
+  return canvas
+}
+
+/**
  * 把当前图层树重新合成为一张文档尺寸的预览图（dataURL）。
  * 重命名 / 合并 / 删除 / 显隐等修改都会立即反映出来。
  * 注意：单层 canvas 不含 Photoshop 图层样式（投影、描边等），

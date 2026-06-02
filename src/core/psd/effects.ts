@@ -155,6 +155,30 @@ export function hasRenderableEffects(effects: LayerEffectsInfo | undefined): boo
 }
 
 /**
+ * 估算图层样式会向外溢出的像素边距（投影 / 外发光 / 外描边会超出裸像素轮廓）。
+ * 烘焙样式到像素时，用它把画布向四周扩出这么多，避免阴影 / 发光被裁掉。
+ */
+export function effectsPadding(effects: LayerEffectsInfo | undefined): number {
+  if (!effects) return 0
+  let pad = 0
+  const grow = (size: unknown, distance: unknown = 0) => {
+    pad = Math.max(pad, px(size) + px(distance))
+  }
+  for (const ds of effects.dropShadow ?? []) if (enabled(ds)) grow(ds.size, ds.distance)
+  const og = effects.outerGlow as { enabled?: boolean; size?: unknown } | undefined
+  if (og && enabled(og)) grow(og.size)
+  for (const st of effects.stroke ?? []) {
+    if (!enabled(st)) continue
+    // 仅外描边 / 居中描边会向外溢出
+    const pos = (st.position as string) ?? 'outside'
+    if (pos === 'inside') continue
+    grow(st.size)
+  }
+  // 额外留一点余量给模糊的羽化边缘
+  return Math.ceil(pad) + 4
+}
+
+/**
  * 给「内容画布」叠加图层样式，返回带样式的新画布。
  * `content` 是一张文档尺寸、只含图层裸像素的画布。
  * 叠加顺序遵循 Photoshop：投影 → 外发光 → 内容 → 颜色叠加 → 内阴影 → 描边。
