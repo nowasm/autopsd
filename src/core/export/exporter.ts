@@ -79,6 +79,17 @@ function applyRaster(layer: AgPsdLayer, raster: RasterResult): void {
   stripVectorAndEffects(layer)
 }
 
+/** 该图层本身是不是文本图层（带 ag-psd text 数据） */
+function isTextLayer(layer: LayerInfo): boolean {
+  return !!layer.originalLayer?.text
+}
+
+/** 该图层子树里是否存在任何文本图层 —— 用于判定组能否被拍平 */
+function containsText(layer: LayerInfo): boolean {
+  if (isTextLayer(layer)) return true
+  return (layer.children ?? []).some((child) => containsText(child))
+}
+
 function rebuildPsdLayer(layer: LayerInfo, docWidth: number, docHeight: number): AgPsdLayer {
   // 用原始 ag-psd 图层做基底，保留 text / vectorMask / effects / mask 等所有
   // 原生字段；只覆盖我们在 UI 里改过的几项，再按「干净像素层」策略规整。
@@ -100,8 +111,12 @@ function rebuildPsdLayer(layer: LayerInfo, docWidth: number, docHeight: number):
   const isGroup = !!(layer.children && layer.children.length > 0)
 
   if (isGroup) {
-    if (needBake) {
-      // 带启用样式的组：合成子树 → 烘焙组样式 → 拍平为单个像素图层
+    // 文本图层任何情况下都不能被栅格化 —— 拍平会把组里的文字合成成像素，
+    // 所以只要组的子树里含文本，就保留组结构、不拍平、也不动组自身样式
+    //（无法烘焙又不能丢，保留为可编辑），仅递归处理各子层。
+    const hasText = containsText(layer)
+    if (needBake && !hasText) {
+      // 带启用样式且不含文本的组：合成子树 → 烘焙组样式 → 拍平为单个像素图层
       const content = compositeLayers(layer.children!, docWidth, docHeight)
       const raster = rasterizeGroupEffects(content, effects!, docWidth, docHeight)
       if (raster) {
@@ -112,8 +127,9 @@ function rebuildPsdLayer(layer: LayerInfo, docWidth: number, docHeight: number):
       }
       // 烘焙失败（全透明等）则退回保留结构
     }
-    // 无启用样式（或烘焙失败）：保留组结构，递归处理子层，清掉组自身残留样式
-    stripVectorAndEffects(psdLayer)
+    // 保留组结构，递归处理子层。不含文本时顺便清掉组自身残留样式；
+    // 含文本时保留组样式（避免在无法烘焙的前提下丢失视觉）。
+    if (!hasText) stripVectorAndEffects(psdLayer)
     psdLayer.children = layer.children!.map((child) =>
       rebuildPsdLayer(child, docWidth, docHeight)
     )
@@ -122,6 +138,11 @@ function rebuildPsdLayer(layer: LayerInfo, docWidth: number, docHeight: number):
 
   // 叶子层不能保留来自原图（可能是组）的 children 字段
   delete psdLayer.children
+
+  // 文本图层：无条件原样保留，绝不栅格化、绝不清样式。
+  if (isTextLayer(layer)) {
+    return psdLayer
+  }
 
   const src = layer.originalLayer?.canvas as Cv | undefined
   if (needBake && src && src.width > 0 && src.height > 0) {
