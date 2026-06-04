@@ -1,34 +1,34 @@
 /**
- * 用 Playwright（chromium）加载 HTML 文件 / URL，在页面上下文里遍历 DOM，
- * 抽出一棵可序列化的 LayoutTree（几何 + 样式子集 + 文本 + 图片信息）。
+ * 用 Playwright（无头 chromium）渲染 HTML/URL，对每个元素做「隔离截图」取其
+ * 自身像素，产出一棵带 PNG 的 CapturedTree。
  *
- * playwright 懒加载：只有跑 html2psd 才 import，避免拖慢其它 CLI 命令的启动，
- * 也让没装浏览器的用户在用 rename/spec/auto 时完全无感。
+ * 隔离截图：截图前把整页元素 visibility:hidden，只让目标元素可见、且它的子元素
+ * 仍隐藏 —— 于是截到的就是「该元素自身绘制」（背景/边框/渐变/阴影/文字/图片），
+ * 不含子元素（子元素各自成层）。再配合 omitBackground 得到透明底。
+ * 渐变、阴影、真实字体、抗锯齿、混合模式等全是浏览器原样输出 → 高保真。
+ *
+ * playwright 懒加载：只有跑 html2psd 才 import。
  */
 import { existsSync } from 'node:fs'
 import { resolve, dirname, basename } from 'node:path'
-import type { LayoutNode, LayoutTree } from './layout-types'
+import type { CapturedNode, CapturedTree } from './layout-types'
 import { startStaticServer, type StaticServer } from './serve'
 
 export interface CaptureOptions {
-  /** viewport 宽度（CSS px） */
   viewportWidth: number
-  /** viewport 高度（CSS px） */
   viewportHeight: number
-  /** 导出缩放，写进 LayoutTree.scale，供后续坐标换算 / 自绘用 */
+  /** 导出缩放（= deviceScaleFactor），截图像素已是 scale× */
   scale: number
-  /** true 时只捕获首屏 viewport，否则捕获整页 scrollHeight */
+  /** true 只捕获首屏，否则整页 scrollHeight */
   viewportOnly: boolean
-  /** 等待条件：纯数字字符串 = 额外等待毫秒；否则当成 CSS selector 等待出现 */
+  /** 等待：纯数字 = 额外等待毫秒；否则当 CSS selector 等待出现 */
   wait?: string
-  /** 进度回调（打到 stderr） */
   onProgress?: (msg: string) => void
 }
 
 /**
- * 解析输入，返回导航地址。本地 .html 文件会以其所在目录起一个临时静态服务器，
- * 用 http:// 导航 —— 否则 file:// 下浏览器会因 CORS 拦掉 JSX/JS 的 XHR 请求，
- * 导致 React/Babel 这类运行时渲染的设计稿出不来。
+ * 解析输入为导航地址。本地 .html 以其目录起临时静态服务器用 http:// 打开，
+ * 否则 file:// 下浏览器会因 CORS 拦掉 JSX/JS/图片的 XHR，运行时渲染的稿子出不来。
  */
 async function resolveTarget(
   input: string,
@@ -47,69 +47,25 @@ async function resolveTarget(
   return { url, server }
 }
 
-/** 收集树里所有需要内联的图片 URL（img src + 背景图 url），去重、跳过已是 data: 的。 */
-function collectImageUrls(root: LayoutNode): string[] {
-  const set = new Set<string>()
-  const visit = (n: LayoutNode): void => {
-    for (const src of [n.imgSrc, n.bgImageSrc]) {
-      if (src && !src.startsWith('data:')) set.add(src)
-    }
-    n.children.forEach(visit)
-  }
-  visit(root)
-  return [...set]
-}
-
-/** 把树里的 imgSrc / bgImageSrc 替换为已抓取的 data URL（抓不到的保持原值）。 */
-function applyResolvedUrls(root: LayoutNode, map: Record<string, string | null>): void {
-  const visit = (n: LayoutNode): void => {
-    if (n.imgSrc && map[n.imgSrc]) n.imgSrc = map[n.imgSrc] as string
-    if (n.bgImageSrc && map[n.bgImageSrc]) n.bgImageSrc = map[n.bgImageSrc] as string
-    n.children.forEach(visit)
-  }
-  visit(root)
-}
-
-/**
- * 在页面上下文里把一批 URL 抓成 data URL。同源（经临时服务器）/跨源可 fetch 的
- * 都能拿到，避免 Node 侧再依赖那个随后会被关掉的临时服务器或处理 CORS。
- */
-async function resolveUrlsToDataUrls(urls: string[]): Promise<Record<string, string | null>> {
-  const out: Record<string, string | null> = {}
-  await Promise.all(
-    urls.map(async (u) => {
-      try {
-        const res = await fetch(u)
-        if (!res.ok) {
-          out[u] = null
-          return
-        }
-        const blob = await res.blob()
-        out[u] = await new Promise<string | null>((resolve) => {
-          const fr = new FileReader()
-          fr.onload = () => resolve(typeof fr.result === 'string' ? fr.result : null)
-          fr.onerror = () => resolve(null)
-          fr.readAsDataURL(blob)
-        })
-      } catch {
-        out[u] = null
-      }
-    })
-  )
-  return out
-}
+/** 注入隔离用样式表的内容：默认全隐，标记元素可见、子元素仍隐、且自身 opacity 归一。 */
+const ISOLATION_CSS = `
+  html.__h2p_iso, html.__h2p_iso body { background: transparent !important; }
+  html.__h2p_iso *, html.__h2p_iso *::before, html.__h2p_iso *::after { visibility: hidden !important; }
+  html.__h2p_iso [data-h2p-on] { visibility: visible !important; opacity: 1 !important; }
+  html.__h2p_iso [data-h2p-on]::before, html.__h2p_iso [data-h2p-on]::after { visibility: visible !important; }
+  html.__h2p_iso [data-h2p-on] * , html.__h2p_iso [data-h2p-on] *::before, html.__h2p_iso [data-h2p-on] *::after { visibility: hidden !important; }
+`
 
 export async function captureLayout(
   input: string,
   opts: CaptureOptions
-): Promise<LayoutTree> {
+): Promise<CapturedTree> {
   const { url, server } = await resolveTarget(input, opts.onProgress)
 
   let browser: Awaited<ReturnType<typeof import('playwright').chromium.launch>> | null = null
   try {
-    opts.onProgress?.(`launching chromium…`)
+    opts.onProgress?.('launching chromium…')
 
-    // 懒加载 + 友好报错：没装 playwright 或没下载浏览器时给出可操作提示。
     let chromium: typeof import('playwright').chromium
     try {
       ;({ chromium } = await import('playwright'))
@@ -131,7 +87,8 @@ export async function captureLayout(
 
     const page = await browser.newPage({
       viewport: { width: opts.viewportWidth, height: opts.viewportHeight },
-      deviceScaleFactor: 1,
+      // 导出缩放交给 deviceScaleFactor —— 截图直接出 scale× 像素，最锐利。
+      deviceScaleFactor: opts.scale,
     })
     opts.onProgress?.(`navigating: ${url}`)
     await page.goto(url, { waitUntil: 'networkidle' })
@@ -141,30 +98,82 @@ export async function captureLayout(
         await page.waitForTimeout(Number(opts.wait))
       } else {
         opts.onProgress?.(`waiting for selector: ${opts.wait}`)
-        await page.waitForSelector(opts.wait, { timeout: 15000 })
+        await page.waitForSelector(opts.wait, { timeout: 30000 })
+      }
+    }
+
+    // settle：等字体就绪 + 图片加载完，避免截到半成品
+    await page.evaluate(() => (document as Document).fonts?.ready).catch(() => {})
+    await page
+      .waitForFunction(() => Array.from(document.images).every((i) => i.complete), { timeout: 15000 })
+      .catch(() => {})
+    await page.waitForTimeout(300)
+
+    // 整页时把视口高度撑到内容高度，保证 clip 截图能覆盖到首屏以下的内容
+    if (!opts.viewportOnly) {
+      const fullH = await page.evaluate(() =>
+        Math.max(document.documentElement.scrollHeight, window.innerHeight)
+      )
+      if (fullH > opts.viewportHeight) {
+        await page.setViewportSize({ width: opts.viewportWidth, height: fullH })
+        await page.waitForTimeout(150)
       }
     }
 
     opts.onProgress?.('walking DOM…')
-    const raw = await page.evaluate(walkDom, {
+    const tree = (await page.evaluate(walkDom, {
       viewportOnly: opts.viewportOnly,
-    })
+    })) as { cssWidth: number; cssHeight: number; root: CapturedNode }
 
-    // 趁页面 / 临时服务器还活着，在页面里把所有图片抓成 data URL 内联进树。
-    // 否则 writer 阶段再去 fetch 时，临时静态服务器已经在 finally 里关掉了
-    //（图片 src 是 http://127.0.0.1:<随机端口>/...），会全部拉空。
-    const urls = collectImageUrls(raw.root)
-    if (urls.length > 0) {
-      opts.onProgress?.(`inlining ${urls.length} image(s)…`)
-      const dataMap = await page.evaluate(resolveUrlsToDataUrls, urls)
-      applyResolvedUrls(raw.root, dataMap)
+    // 收集需要像素的节点（paint=true），逐个隔离截图
+    const paintNodes: CapturedNode[] = []
+    const collect = (n: CapturedNode): void => {
+      if (n.paint) paintNodes.push(n)
+      n.children.forEach(collect)
+    }
+    collect(tree.root)
+
+    opts.onProgress?.(`isolating ${paintNodes.length} layer(s)…`)
+    await page.addStyleTag({ content: ISOLATION_CSS })
+    await page.evaluate(() => document.documentElement.classList.add('__h2p_iso'))
+
+    const W = tree.cssWidth
+    const H = tree.cssHeight
+    for (const node of paintNodes) {
+      const r = node.rect
+      // clip 用 CSS px，且夹进画布范围（超出会报错）
+      const x = Math.max(0, Math.floor(r.x))
+      const y = Math.max(0, Math.floor(r.y))
+      const w = Math.min(W - x, Math.ceil(r.x + r.width) - x)
+      const h = Math.min(H - y, Math.ceil(r.y + r.height) - y)
+      if (w <= 0 || h <= 0) continue
+      try {
+        await page.evaluate((id) => {
+          const el = document.querySelector(`[data-h2p-id="${id}"]`)
+          if (el) el.setAttribute('data-h2p-on', '1')
+        }, node.id)
+        const buf = await page.screenshot({
+          clip: { x, y, width: w, height: h },
+          omitBackground: true,
+          type: 'png',
+        })
+        node.png = new Uint8Array(buf)
+        // 记下夹取后的实际 CSS 矩形，写出时按它定位（× scale）
+        node.rect = { x, y, width: w, height: h }
+        await page.evaluate((id) => {
+          const el = document.querySelector(`[data-h2p-id="${id}"]`)
+          if (el) el.removeAttribute('data-h2p-on')
+        }, node.id)
+      } catch {
+        node.png = undefined
+      }
     }
 
     return {
-      canvasWidth: raw.canvasWidth,
-      canvasHeight: raw.canvasHeight,
+      cssWidth: W,
+      cssHeight: H,
       scale: opts.scale,
-      root: raw.root,
+      root: tree.root,
     }
   } finally {
     if (browser) await browser.close()
@@ -173,166 +182,115 @@ export async function captureLayout(
 }
 
 /**
- * 在浏览器上下文里执行：遍历 document.body 子树，产出 LayoutNode 树。
+ * 在浏览器上下文里执行：遍历 document.body 子树，给每个元素打 data-h2p-id，
+ * 产出 CapturedNode 树（不含 png）。
  *
- * ⚠️ 这个函数被 Playwright 序列化后在页面里运行，**不能**引用任何外部闭包变量
- * 或 Node API；只能用浏览器全局（document / window / getComputedStyle）。
- * 入参与返回值必须可 JSON 序列化。
+ * ⚠️ 被序列化后在页面里运行：只能用浏览器全局，入参/返回值必须可 JSON 序列化。
  */
 function walkDom(args: { viewportOnly: boolean }): {
-  canvasWidth: number
-  canvasHeight: number
-  root: LayoutNode
+  cssWidth: number
+  cssHeight: number
+  root: CapturedNode
 } {
-  const scrollX = window.scrollX
-  const scrollY = window.scrollY
   const docEl = document.documentElement
-  const canvasWidth = Math.ceil(window.innerWidth)
-  const canvasHeight = args.viewportOnly
+  const cssWidth = Math.ceil(window.innerWidth)
+  const cssHeight = args.viewportOnly
     ? Math.ceil(window.innerHeight)
     : Math.max(Math.ceil(docEl.scrollHeight), Math.ceil(window.innerHeight))
 
-  function firstUrl(cssValue: string): string {
-    // 从 background-image / 类似值里抽第一个 url(...)
-    const m = cssValue.match(/url\((['"]?)(.*?)\1\)/i)
-    return m ? m[2] : ''
-  }
+  const scrollX = window.scrollX
+  const scrollY = window.scrollY
+  let counter = 0
 
   function directText(el: Element): string {
     let s = ''
-    for (const node of Array.from(el.childNodes)) {
-      if (node.nodeType === 3 /* TEXT_NODE */) s += node.textContent ?? ''
+    for (const n of Array.from(el.childNodes)) {
+      if (n.nodeType === 3) s += n.textContent ?? ''
     }
     return s.replace(/\s+/g, ' ').trim()
   }
 
-  function isRenderable(el: Element, cs: CSSStyleDeclaration, rect: DOMRect): boolean {
-    if (cs.display === 'none') return false
-    if (cs.visibility === 'hidden' || cs.visibility === 'collapse') return false
-    // 脚本 / 样式 / 头部等非可视元素直接跳过
+  function nameOf(el: Element, text: string): string {
+    if (el.id) return `#${el.id}`
+    const cls = (typeof el.className === 'string' ? el.className : '').trim().split(/\s+/).filter(Boolean)[0]
     const tag = el.tagName.toLowerCase()
-    if (
-      tag === 'script' ||
-      tag === 'style' ||
-      tag === 'head' ||
-      tag === 'meta' ||
-      tag === 'link' ||
-      tag === 'title' ||
-      tag === 'noscript'
-    ) {
-      return false
-    }
-    // 尺寸为 0 且无子元素 → 不产出（纯占位）
-    if (rect.width <= 0 && rect.height <= 0 && el.childElementCount === 0) {
-      return false
-    }
-    return true
+    if (cls) return `${tag}.${cls}`
+    if (text) return text.length > 24 ? text.slice(0, 24) + '…' : text
+    return tag
   }
 
-  function build(el: Element): LayoutNode | null {
-    const cs = window.getComputedStyle(el)
-    const r = el.getBoundingClientRect()
-    if (!isRenderable(el, cs, r)) return null
+  function hasOwnPaint(el: Element, cs: CSSStyleDeclaration, text: string): boolean {
+    if (el.tagName === 'IMG' && (el as HTMLImageElement).currentSrc) return true
+    if (text) return true
+    if (cs.backgroundColor && cs.backgroundColor !== 'rgba(0, 0, 0, 0)' && cs.backgroundColor !== 'transparent') return true
+    if (cs.backgroundImage && cs.backgroundImage !== 'none') return true
+    if (cs.boxShadow && cs.boxShadow !== 'none') return true
+    for (const side of ['Top', 'Right', 'Bottom', 'Left']) {
+      const w = parseFloat(cs.getPropertyValue(`border-${side.toLowerCase()}-width`))
+      const style = cs.getPropertyValue(`border-${side.toLowerCase()}-style`)
+      if (w > 0 && style !== 'none' && style !== 'hidden') return true
+    }
+    // ::before / ::after 伪元素带内容也算自身绘制
+    for (const pseudo of ['::before', '::after']) {
+      const pcs = window.getComputedStyle(el, pseudo)
+      if (pcs.content && pcs.content !== 'none' && pcs.content !== 'normal') return true
+    }
+    return false
+  }
 
+  function skip(el: Element, cs: CSSStyleDeclaration): boolean {
     const tag = el.tagName.toLowerCase()
-    const style = {
-      backgroundColor: cs.backgroundColor,
-      backgroundImage: cs.backgroundImage,
-      borderTopWidth: cs.borderTopWidth,
-      borderRightWidth: cs.borderRightWidth,
-      borderBottomWidth: cs.borderBottomWidth,
-      borderLeftWidth: cs.borderLeftWidth,
-      borderTopStyle: cs.borderTopStyle,
-      borderRightStyle: cs.borderRightStyle,
-      borderBottomStyle: cs.borderBottomStyle,
-      borderLeftStyle: cs.borderLeftStyle,
-      borderTopColor: cs.borderTopColor,
-      borderRightColor: cs.borderRightColor,
-      borderBottomColor: cs.borderBottomColor,
-      borderLeftColor: cs.borderLeftColor,
-      borderTopLeftRadius: cs.borderTopLeftRadius,
-      borderTopRightRadius: cs.borderTopRightRadius,
-      borderBottomRightRadius: cs.borderBottomRightRadius,
-      borderBottomLeftRadius: cs.borderBottomLeftRadius,
-      boxShadow: cs.boxShadow,
-      opacity: cs.opacity,
-      color: cs.color,
-      fontFamily: cs.fontFamily,
-      fontSize: cs.fontSize,
-      fontWeight: cs.fontWeight,
-      fontStyle: cs.fontStyle,
-      lineHeight: cs.lineHeight,
-      letterSpacing: cs.letterSpacing,
-      textAlign: cs.textAlign,
-      textTransform: cs.textTransform,
-      display: cs.display,
-      position: cs.position,
-      zIndex: cs.zIndex,
-      overflow: cs.overflow,
-      visibility: cs.visibility,
-      transform: cs.transform,
-    }
+    if (['script', 'style', 'head', 'meta', 'link', 'title', 'noscript', 'br'].includes(tag)) return true
+    if (cs.display === 'none') return true
+    if (cs.visibility === 'hidden' || cs.visibility === 'collapse') return true
+    return false
+  }
 
-    let imgSrc = ''
-    let imgNaturalWidth = 0
-    let imgNaturalHeight = 0
-    if (tag === 'img') {
-      const img = el as HTMLImageElement
-      imgSrc = img.currentSrc || img.src || ''
-      imgNaturalWidth = img.naturalWidth || 0
-      imgNaturalHeight = img.naturalHeight || 0
-    }
+  function build(el: Element): CapturedNode | null {
+    const cs = window.getComputedStyle(el)
+    if (skip(el, cs)) return null
+    const r = el.getBoundingClientRect()
 
-    const bgImageSrc =
-      style.backgroundImage && style.backgroundImage !== 'none'
-        ? firstUrl(style.backgroundImage)
-        : ''
-
-    const children: LayoutNode[] = []
-    for (const child of Array.from(el.children)) {
-      const node = build(child)
+    const children: CapturedNode[] = []
+    for (const c of Array.from(el.children)) {
+      const node = build(c)
       if (node) children.push(node)
     }
 
+    const text = directText(el)
+    const paint = hasOwnPaint(el, cs, text)
+
+    // 既无自身绘制、又无保留子元素、且没尺寸 → 丢弃
+    if (!paint && children.length === 0) return null
+
+    const id = String(counter++)
+    el.setAttribute('data-h2p-id', id)
+
+    const op = parseFloat(cs.opacity)
     return {
-      tag,
-      id: el.id || '',
-      className: typeof el.className === 'string' ? el.className : '',
-      rect: {
-        x: r.left + scrollX,
-        y: r.top + scrollY,
-        width: r.width,
-        height: r.height,
-      },
-      style,
-      ownText: directText(el),
-      imgSrc,
-      imgNaturalWidth,
-      imgNaturalHeight,
-      bgImageSrc,
+      id,
+      tag: el.tagName.toLowerCase(),
+      name: nameOf(el, text),
+      rect: { x: r.left + scrollX, y: r.top + scrollY, width: r.width, height: r.height },
+      opacity: Number.isFinite(op) ? Math.min(1, Math.max(0, op)) : 1,
+      paint,
       children,
     }
   }
 
-  const bodyNode = build(document.body)
-  if (bodyNode) {
-    // body 的盒子高度常小于整页 scrollHeight；把根矩形撑满画布，确保页面级
-    // 背景色 / 背景图能铺满整张 PSD，而不是只盖住 body 自身那一小块。
-    bodyNode.rect = { x: 0, y: 0, width: canvasWidth, height: canvasHeight }
-  }
-  const root: LayoutNode = bodyNode ?? {
-    tag: 'body',
-    id: '',
-    className: '',
-    rect: { x: 0, y: 0, width: canvasWidth, height: canvasHeight },
-    style: window.getComputedStyle(document.body) as unknown as LayoutNode['style'],
-    ownText: '',
-    imgSrc: '',
-    imgNaturalWidth: 0,
-    imgNaturalHeight: 0,
-    bgImageSrc: '',
-    children: [],
-  }
+  const root =
+    build(document.body) ??
+    ({
+      id: String(counter++),
+      tag: 'body',
+      name: 'body',
+      rect: { x: 0, y: 0, width: cssWidth, height: cssHeight },
+      opacity: 1,
+      paint: false,
+      children: [],
+    } as CapturedNode)
+  // 根矩形撑满画布，保证页面级背景铺满
+  root.rect = { x: 0, y: 0, width: cssWidth, height: cssHeight }
 
-  return { canvasWidth, canvasHeight, root }
+  return { cssWidth, cssHeight, root }
 }

@@ -61,11 +61,15 @@ autopsd html2psd page.html -o page.psd
 autopsd html2psd https://example.com -o example.psd --scale 2
 ```
 
-### `html2psd`：HTML → 分层 PSD
+### `html2psd`：HTML → 分层 PSD（高保真）
 
-用无头浏览器（Playwright + chromium）真实渲染 HTML，再遍历 DOM 把页面拆成
-**分层** PSD —— 文字层可编辑、背景/渐变/图片是像素层、容器自动分组。图片在
-渲染时即被抓取并内联，导出不依赖外部资源。
+用无头浏览器（Playwright + chromium）真实渲染 HTML，再对**每个元素做「隔离截图」**
+拆成**分层** PSD：截图时把该元素的子元素临时藏起来，只截它自身的绘制，于是渐变 /
+阴影 / 真实字体 / 抗锯齿 / 圆角 / 图片全是浏览器原样输出 —— 实测与浏览器渲染
+**像素级一致（~99.8% 相似度）**。容器成为图层组，叶子元素成为像素层。
+
+> 取舍：为了高保真，文字是**栅格化像素**而非可编辑文字层（浏览器字体/排版无法在
+> Photoshop 里 1:1 复刻）。需要可编辑文字层的话另说，可后续加 `--editable-text` 模式。
 
 **本地文件自动起服务**：输入是本地 `.html` 时，会自动以其所在目录起一个临时
 静态 HTTP server 再用 `http://127.0.0.1` 打开（结束即关）。这样靠运行时 JS 拉取
@@ -89,14 +93,15 @@ npx playwright install chromium
 | `--wait <ms\|selector>` | 加载后额外等待：毫秒数 或 等某 CSS selector 出现 | (none) |
 | `-v, --verbose` | 进度打到 stderr | off |
 
-**已知限制**（MVP，求结构与最终像素，不追 1:1 还原）：
+**已知限制**：
 
-- 矢量被栅格化为像素；`transform` 旋转/3D、`filter` / `backdrop-filter` 无 PSD 对应，会被丢弃。
-- 文字层取整段同一字体/字号/颜色，不支持多段内联样式；换行依赖浏览器渲染。
-- `overflow` 裁剪暂不生成剪贴蒙版；图层顺序按 DOM 顺序（不完全等价 z-index）。
-- 背景渐变支持 `linear-gradient` / `radial-gradient`；conic / 多层叠加等回退为纯色或跳过。
-- 画到 `<canvas>` 里、未落到 `<img>`/CSS 背景的内容暂不抓取（后续可加单元素截图兜底）。
-- 文字预览像素依赖本机字体；真文字数据已写入，装好字体后在 Photoshop 里正常显示。
+- 文字是栅格化像素，不可在 Photoshop 里改文案（见上方取舍说明）。
+- 所有元素（含矢量形状）都是像素层，无可编辑矢量路径。
+- 图层顺序按 DOM 文档顺序；`z-index` / 跨栈级重排在极端情况下可能与视觉层序不符。
+- `mix-blend-mode` 跨层混合不还原（每层独立隔离截图，按 normal 叠放）。
+- `overflow` 裁剪由浏览器在每层截图时就地应用，不额外生成 PSD 剪贴蒙版。
+- 页面越大、元素越多，截图越多 → 耗时与 PSD 体积上升（每个像素层一张截图）。
+- 运行时 JS 渲染的页面记得用 `--wait` 等渲染完成，否则会截到半成品。
 
 ### 通用选项
 

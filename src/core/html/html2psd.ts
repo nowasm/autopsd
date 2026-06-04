@@ -63,9 +63,8 @@ export async function htmlToPsd(
   opts.onProgress?.('writing PSD…')
   const bytes = writePsd(psd, {
     psb: needsPsb,
+    // 每层裁到非透明包围盒，隔离截图多是大透明画布里的小块，能显著瘦身。
     trimImageData: true,
-    // 新建文字层的 EngineData 跨 PS 版本易读错；让 PS 打开时按字符重排。
-    invalidateTextLayers: true,
   })
 
   return {
