@@ -8,6 +8,7 @@ import { basename, resolve } from 'node:path'
 
 import { parsePsdBuffer, getDocumentCompositeForAI } from '../core/psd/parser'
 import { exportPsd } from '../core/export/exporter'
+import { htmlToPsd } from '../core/html/html2psd'
 import {
   applyMultipleSuggestions,
   resolveSuggestionTargets,
@@ -49,6 +50,15 @@ export interface SpecOptions extends CommonCliOptions {
 export interface AutoOptions extends CommonCliOptions {
   outPsd?: string
   outSpec?: string
+}
+
+export interface Html2PsdCliOptions {
+  output?: string
+  viewport?: string
+  scale?: string
+  viewportOnly?: boolean
+  wait?: string
+  verbose?: boolean
 }
 
 function log(opts: CommonCliOptions, message: string): void {
@@ -193,4 +203,63 @@ export async function runAuto(input: string, opts: AutoOptions): Promise<void> {
 
   log(opts, 'step 2/2: 基于整理后的 PSD 生成 UI 实装规范')
   await runSpec(outPsd, { ...opts, output: outSpec })
+}
+
+// ---------------------------------------------------------------- html2psd
+
+/** 解析 "1440x900" → {width,height}；非法则返回默认 1440x900 */
+function parseViewport(value?: string): { width: number; height: number } {
+  const m = (value ?? '').match(/^(\d+)x(\d+)$/i)
+  if (m) return { width: Number(m[1]), height: Number(m[2]) }
+  return { width: 1440, height: 900 }
+}
+
+/** 为 URL / 文件输入推导一个默认输出文件名（去 querystring、非法字符） */
+function defaultHtmlOutput(input: string): string {
+  if (/^https?:\/\//i.test(input)) {
+    try {
+      const u = new URL(input)
+      const host = u.hostname.replace(/^www\./, '')
+      const path = u.pathname.replace(/\/+$/, '').replace(/\//g, '_')
+      const base = (host + path).replace(/[\\/:*?"<>|]/g, '_') || 'page'
+      return `${base}.psd`
+    } catch {
+      return 'page.psd'
+    }
+  }
+  return input.replace(/\.html?$/i, '') + '.psd'
+}
+
+export async function runHtml2Psd(
+  input: string,
+  opts: Html2PsdCliOptions
+): Promise<void> {
+  const verbose = !!opts.verbose
+  const onProgress = verbose
+    ? (msg: string) => console.error(`[autopsd] ${msg}`)
+    : undefined
+
+  const { width, height } = parseViewport(opts.viewport)
+  const scale = opts.scale ? Number(opts.scale) : 1
+
+  if (onProgress) onProgress(`html2psd: ${input} @ ${width}x${height} scale=${scale}`)
+
+  const result = await htmlToPsd(input, {
+    viewportWidth: width,
+    viewportHeight: height,
+    scale: Number.isFinite(scale) && scale > 0 ? scale : 1,
+    viewportOnly: !!opts.viewportOnly,
+    wait: opts.wait,
+    onProgress,
+  })
+
+  const outputPath = resolve(opts.output ?? defaultHtmlOutput(input))
+  await writeFile(outputPath, result.buffer)
+
+  if (onProgress) {
+    onProgress(
+      `wrote ${outputPath} (${result.width}x${result.height}, ${result.topLayerCount} top layers)`
+    )
+  }
+  console.log(outputPath)
 }

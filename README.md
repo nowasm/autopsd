@@ -42,7 +42,7 @@ npm run build:cli
 node dist-cli/cli.js ...
 ```
 
-### 三个命令
+### 命令一览
 
 ```bash
 # 1) AI 整理图层并另存为新 PSD
@@ -55,7 +55,40 @@ autopsd spec design.psd | claude -p "请按上面规范生成 Cocos Prefab 代�
 
 # 3) 一次性整理 + 生成规范
 autopsd auto design.psd --out-psd design.cleaned.psd --out-spec design.spec.md
+
+# 4) 把 HTML 文件 / URL 转成分层 PSD
+autopsd html2psd page.html -o page.psd
+autopsd html2psd https://example.com -o example.psd --scale 2
 ```
+
+### `html2psd`：HTML → 分层 PSD
+
+用无头浏览器（Playwright + chromium）真实渲染 HTML，再遍历 DOM 把页面拆成
+**分层** PSD —— 文字层可编辑、背景/渐变/图片是像素层、容器自动分组。
+
+**前置依赖**：首次使用前需下载浏览器内核（约 150MB，一次性）：
+
+```bash
+npm i playwright          # 若用源码 / 已随 autopsd 安装则可跳过
+npx playwright install chromium
+```
+
+| flag | 含义 | 默认 |
+| --- | --- | --- |
+| `-o, --output <path>` | PSD 输出路径 | `<input>.psd` / 由 URL 推导 |
+| `--viewport <WxH>` | 浏览器视口尺寸 | `1440x900` |
+| `--scale <n>` | 导出缩放（`2` = @2x） | `1` |
+| `--viewport-only` | 只捕获首屏（默认捕获整页 scrollHeight） | off |
+| `--wait <ms\|selector>` | 加载后额外等待：毫秒数 或 等某 CSS selector 出现 | (none) |
+| `-v, --verbose` | 进度打到 stderr | off |
+
+**已知限制**（MVP，求结构与最终像素，不追 1:1 还原）：
+
+- 矢量被栅格化为像素；`transform` 旋转/3D、`filter` / `backdrop-filter` 无 PSD 对应，会被丢弃。
+- 文字层取整段同一字体/字号/颜色，不支持多段内联样式；换行依赖浏览器渲染。
+- `overflow` 裁剪暂不生成剪贴蒙版；图层顺序按 DOM 顺序（不完全等价 z-index）。
+- 背景渐变仅支持 `linear-gradient`；其它渐变/复杂背景回退为纯色或跳过。
+- 文字预览像素依赖本机字体；真文字数据已写入，装好字体后在 Photoshop 里正常显示。
 
 ### 通用选项
 
@@ -106,9 +139,10 @@ npm run dev
 - **前端框架**: React 18 + TypeScript
 - **构建工具**: Vite 5
 - **UI样式**: Tailwind CSS
-- **PSD解析**: ag-psd
+- **PSD解析/写出**: ag-psd
 - **状态管理**: Zustand
 - **打包导出**: JSZip
+- **HTML→PSD**: Playwright（无头 chromium 渲染 + DOM 抽取）
 
 ## 项目结构
 
@@ -125,7 +159,9 @@ autopsd/
 │   │   ├── psd/            # PSD解析
 │   │   ├── ai/             # AI服务
 │   │   ├── transform/      # 结构转换
-│   │   └── export/         # 资源导出
+│   │   ├── export/         # 资源导出
+│   │   ├── canvas/         # 跨端 canvas 工厂
+│   │   └── html/           # HTML → 分层 PSD（capture/layering/paint/text/writer）
 │   ├── store/              # 状态管理
 │   ├── presets/            # 引擎预设
 │   └── styles/             # 样式文件

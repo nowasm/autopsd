@@ -13,7 +13,9 @@ import {
   runRename,
   runSpec,
   runAuto,
+  runHtml2Psd,
   type CommonCliOptions,
+  type Html2PsdCliOptions,
 } from './commands'
 
 // 必须在任何业务模块跑起来之前注册 Node 端的 canvas 工厂。
@@ -118,6 +120,19 @@ withCommonOptions(
     outSpec: opts.outSpec,
   })
 })
+
+program
+  .command('html2psd <input>')
+  .description('把 HTML 文件 / URL 转成分层 PSD（文字层可编辑 + 背景/图片像素层 + 容器分组）')
+  .option('-o, --output <path>', 'PSD 输出路径（默认 <input>.psd / 由 URL 推导）')
+  .option('--viewport <WxH>', '浏览器视口尺寸，如 1440x900', '1440x900')
+  .option('--scale <n>', '导出缩放（2 = @2x）', '1')
+  .option('--viewport-only', '只捕获首屏可见区域（默认捕获整页）', false)
+  .option('--wait <ms|selector>', '加载后额外等待：毫秒数 或 等待某 CSS selector 出现')
+  .option('-v, --verbose', '把进度信息打到 stderr', false)
+  .action(async (input: string, opts: Html2PsdCliOptions) => {
+    await runHtml2Psd(input, opts)
+  })
 
 program.parseAsync(process.argv).catch((err) => {
   console.error(err instanceof Error ? err.message : String(err))
