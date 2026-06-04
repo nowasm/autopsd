@@ -64,7 +64,14 @@ autopsd html2psd https://example.com -o example.psd --scale 2
 ### `html2psd`：HTML → 分层 PSD
 
 用无头浏览器（Playwright + chromium）真实渲染 HTML，再遍历 DOM 把页面拆成
-**分层** PSD —— 文字层可编辑、背景/渐变/图片是像素层、容器自动分组。
+**分层** PSD —— 文字层可编辑、背景/渐变/图片是像素层、容器自动分组。图片在
+渲染时即被抓取并内联，导出不依赖外部资源。
+
+**本地文件自动起服务**：输入是本地 `.html` 时，会自动以其所在目录起一个临时
+静态 HTTP server 再用 `http://127.0.0.1` 打开（结束即关）。这样靠运行时 JS 拉取
+同目录 `.jsx`/`.js`/图片的设计稿（React + Babel standalone 等）也能正常渲染 ——
+直接 `file://` 打开会被浏览器 CORS 拦掉这些请求。这类「运行时渲染」的页面记得用
+`--wait` 等渲染完成，例如 `--wait "#app > *"` 或 `--wait 3000`。
 
 **前置依赖**：首次使用前需下载浏览器内核（约 150MB，一次性）：
 
@@ -87,7 +94,8 @@ npx playwright install chromium
 - 矢量被栅格化为像素；`transform` 旋转/3D、`filter` / `backdrop-filter` 无 PSD 对应，会被丢弃。
 - 文字层取整段同一字体/字号/颜色，不支持多段内联样式；换行依赖浏览器渲染。
 - `overflow` 裁剪暂不生成剪贴蒙版；图层顺序按 DOM 顺序（不完全等价 z-index）。
-- 背景渐变仅支持 `linear-gradient`；其它渐变/复杂背景回退为纯色或跳过。
+- 背景渐变支持 `linear-gradient` / `radial-gradient`；conic / 多层叠加等回退为纯色或跳过。
+- 画到 `<canvas>` 里、未落到 `<img>`/CSS 背景的内容暂不抓取（后续可加单元素截图兜底）。
 - 文字预览像素依赖本机字体；真文字数据已写入，装好字体后在 Photoshop 里正常显示。
 
 ### 通用选项

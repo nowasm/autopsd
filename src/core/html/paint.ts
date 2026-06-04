@@ -134,13 +134,90 @@ function tryLinearGradient(
   const dx = (Math.cos(rad) * len) / 2
   const dy = (Math.sin(rad) * len) / 2
   const grad = ctx.createLinearGradient(cx - dx, cy - dy, cx + dx, cy + dy)
+  return addStops(grad, stopParts)
+}
 
+/** 逐个加色标，跳过 napi canvas 不认的脏色；有效色标 < 2 时返回 null。 */
+function addStops(grad: CanvasGradient, stopParts: string[]): CanvasGradient | null {
   const n = stopParts.length
+  let ok = 0
   stopParts.forEach((sp, i) => {
     const { color, offset } = parseStop(sp.trim(), i, n)
-    grad.addColorStop(offset, color)
+    try {
+      grad.addColorStop(offset, color)
+      ok++
+    } catch {
+      /* skip bad stop */
+    }
   })
-  return grad
+  return ok >= 2 ? grad : null
+}
+
+/**
+ * 解析 radial-gradient，画不了返回 null。形状/尺寸/位置做近似：渐变圆心取盒子
+ * 中心（或 `at x y` 指定的位置），半径用「到最远角」的距离（farthest-corner）。
+ */
+function tryRadialGradient(
+  ctx: CanvasRenderingContext2D,
+  cssValue: string,
+  w: number,
+  h: number
+): CanvasGradient | null {
+  const m = cssValue.match(/radial-gradient\(([\s\S]*)\)/i)
+  if (!m) return null
+  const parts = splitTopLevel(m[1])
+  if (parts.length === 0) return null
+
+  // 圆心默认盒子中心；若首段含 "at x y" 则解析出来
+  let cx = w / 2
+  let cy = h / 2
+  let stopParts = parts
+  const first = parts[0].trim()
+  if (!looksLikeColorStop(first)) {
+    const at = first.match(/at\s+(.+)$/i)
+    if (at) {
+      const pos = parsePosition(at[1], w, h)
+      cx = pos.x
+      cy = pos.y
+    }
+    stopParts = parts.slice(1)
+  }
+  if (stopParts.length < 2) return null
+
+  // farthest-corner 半径
+  const r = Math.max(
+    Math.hypot(cx, cy),
+    Math.hypot(w - cx, cy),
+    Math.hypot(cx, h - cy),
+    Math.hypot(w - cx, h - cy)
+  )
+  const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, r || 1)
+  return addStops(grad, stopParts)
+}
+
+/** 某个 gradient 分段看起来是不是「颜色色标」（而非形状/位置配置） */
+function looksLikeColorStop(seg: string): boolean {
+  return /rgba?\(|#[0-9a-f]{3,8}|\b(transparent|currentcolor)\b|^[a-z]+\s*\d*%?$/i.test(
+    seg.trim()
+  ) && !/\b(circle|ellipse|at|closest|farthest)\b/i.test(seg)
+}
+
+/** 解析 "50% 50%" / "left top" / "20px 30px" → 像素坐标 */
+function parsePosition(value: string, w: number, h: number): { x: number; y: number } {
+  const tokens = value.trim().split(/\s+/)
+  const ax = tokens[0] ?? 'center'
+  const ay = tokens[1] ?? 'center'
+  return { x: axisToPx(ax, w), y: axisToPx(ay, h) }
+}
+
+function axisToPx(token: string, size: number): number {
+  const t = token.toLowerCase()
+  if (t === 'center') return size / 2
+  if (t === 'left' || t === 'top') return 0
+  if (t === 'right' || t === 'bottom') return size
+  if (t.endsWith('%')) return (parseFloat(t) / 100) * size
+  const px = parseFloat(t)
+  return Number.isFinite(px) ? px : size / 2
 }
 
 function parseStop(
@@ -224,14 +301,22 @@ export function paintBox(node: LayoutNode, scale: number): PaintResult {
   // ---- 背景填充：渐变优先，其次纯色 ----
   const bgImage = st.backgroundImage
   let filled = false
-  if (bgImage && /linear-gradient/i.test(bgImage)) {
-    const grad = tryLinearGradient(ctx, bgImage, cw, ch)
-    if (grad) {
-      roundRectPath(ctx, 0, 0, cw, ch, tl, tr, br, bl)
-      ctx.fillStyle = grad as unknown as string
-      ctx.fill()
-      filled = true
-      painted = true
+  if (bgImage && /\bgradient\b/i.test(bgImage)) {
+    // 渐变解析/着色对脏色标很敏感（napi canvas 会抛 "Unsupported color
+    // format"）。整块包 try：失败就退回纯色，绝不让单个盒子拖垮整次转换。
+    try {
+      let grad: CanvasGradient | null = null
+      if (/radial-gradient/i.test(bgImage)) grad = tryRadialGradient(ctx, bgImage, cw, ch)
+      else if (/linear-gradient/i.test(bgImage)) grad = tryLinearGradient(ctx, bgImage, cw, ch)
+      if (grad) {
+        roundRectPath(ctx, 0, 0, cw, ch, tl, tr, br, bl)
+        ctx.fillStyle = grad as unknown as string
+        ctx.fill()
+        filled = true
+        painted = true
+      }
+    } catch {
+      filled = false
     }
   }
   if (!filled) {

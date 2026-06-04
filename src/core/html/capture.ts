@@ -5,10 +5,10 @@
  * playwright 懒加载：只有跑 html2psd 才 import，避免拖慢其它 CLI 命令的启动，
  * 也让没装浏览器的用户在用 rename/spec/auto 时完全无感。
  */
-import { pathToFileURL } from 'node:url'
 import { existsSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { resolve, dirname, basename } from 'node:path'
 import type { LayoutNode, LayoutTree } from './layout-types'
+import { startStaticServer, type StaticServer } from './serve'
 
 export interface CaptureOptions {
   /** viewport 宽度（CSS px） */
@@ -25,45 +25,110 @@ export interface CaptureOptions {
   onProgress?: (msg: string) => void
 }
 
-/** 判断输入是 URL 还是本地文件路径，返回 page.goto 用的地址 */
-function toNavigationUrl(input: string): string {
-  if (/^https?:\/\//i.test(input) || /^file:\/\//i.test(input)) return input
+/**
+ * 解析输入，返回导航地址。本地 .html 文件会以其所在目录起一个临时静态服务器，
+ * 用 http:// 导航 —— 否则 file:// 下浏览器会因 CORS 拦掉 JSX/JS 的 XHR 请求，
+ * 导致 React/Babel 这类运行时渲染的设计稿出不来。
+ */
+async function resolveTarget(
+  input: string,
+  onProgress?: (m: string) => void
+): Promise<{ url: string; server: StaticServer | null }> {
+  if (/^https?:\/\//i.test(input) || /^file:\/\//i.test(input)) {
+    return { url: input, server: null }
+  }
   const abs = resolve(input)
   if (!existsSync(abs)) {
     throw new Error(`HTML 输入不存在：${abs}（也不是 http(s)/file URL）`)
   }
-  return pathToFileURL(abs).href
+  const server = await startStaticServer(dirname(abs))
+  const url = `${server.origin}/${encodeURIComponent(basename(abs))}`
+  onProgress?.(`serving ${dirname(abs)} at ${server.origin}`)
+  return { url, server }
+}
+
+/** 收集树里所有需要内联的图片 URL（img src + 背景图 url），去重、跳过已是 data: 的。 */
+function collectImageUrls(root: LayoutNode): string[] {
+  const set = new Set<string>()
+  const visit = (n: LayoutNode): void => {
+    for (const src of [n.imgSrc, n.bgImageSrc]) {
+      if (src && !src.startsWith('data:')) set.add(src)
+    }
+    n.children.forEach(visit)
+  }
+  visit(root)
+  return [...set]
+}
+
+/** 把树里的 imgSrc / bgImageSrc 替换为已抓取的 data URL（抓不到的保持原值）。 */
+function applyResolvedUrls(root: LayoutNode, map: Record<string, string | null>): void {
+  const visit = (n: LayoutNode): void => {
+    if (n.imgSrc && map[n.imgSrc]) n.imgSrc = map[n.imgSrc] as string
+    if (n.bgImageSrc && map[n.bgImageSrc]) n.bgImageSrc = map[n.bgImageSrc] as string
+    n.children.forEach(visit)
+  }
+  visit(root)
+}
+
+/**
+ * 在页面上下文里把一批 URL 抓成 data URL。同源（经临时服务器）/跨源可 fetch 的
+ * 都能拿到，避免 Node 侧再依赖那个随后会被关掉的临时服务器或处理 CORS。
+ */
+async function resolveUrlsToDataUrls(urls: string[]): Promise<Record<string, string | null>> {
+  const out: Record<string, string | null> = {}
+  await Promise.all(
+    urls.map(async (u) => {
+      try {
+        const res = await fetch(u)
+        if (!res.ok) {
+          out[u] = null
+          return
+        }
+        const blob = await res.blob()
+        out[u] = await new Promise<string | null>((resolve) => {
+          const fr = new FileReader()
+          fr.onload = () => resolve(typeof fr.result === 'string' ? fr.result : null)
+          fr.onerror = () => resolve(null)
+          fr.readAsDataURL(blob)
+        })
+      } catch {
+        out[u] = null
+      }
+    })
+  )
+  return out
 }
 
 export async function captureLayout(
   input: string,
   opts: CaptureOptions
 ): Promise<LayoutTree> {
-  const url = toNavigationUrl(input)
-  opts.onProgress?.(`launching chromium…`)
+  const { url, server } = await resolveTarget(input, opts.onProgress)
 
-  // 懒加载 + 友好报错：没装 playwright 或没下载浏览器时给出可操作提示。
-  let chromium: typeof import('playwright').chromium
+  let browser: Awaited<ReturnType<typeof import('playwright').chromium.launch>> | null = null
   try {
-    ;({ chromium } = await import('playwright'))
-  } catch {
-    throw new Error(
-      'html2psd 需要 playwright。请先安装：npm i playwright 并执行 `npx playwright install chromium`'
-    )
-  }
+    opts.onProgress?.(`launching chromium…`)
 
-  let browser
-  try {
-    browser = await chromium.launch()
-  } catch (err) {
-    throw new Error(
-      `chromium 启动失败，请确认已执行 \`npx playwright install chromium\`。原始错误：${
-        err instanceof Error ? err.message : String(err)
-      }`
-    )
-  }
+    // 懒加载 + 友好报错：没装 playwright 或没下载浏览器时给出可操作提示。
+    let chromium: typeof import('playwright').chromium
+    try {
+      ;({ chromium } = await import('playwright'))
+    } catch {
+      throw new Error(
+        'html2psd 需要 playwright。请先安装：npm i playwright 并执行 `npx playwright install chromium`'
+      )
+    }
 
-  try {
+    try {
+      browser = await chromium.launch()
+    } catch (err) {
+      throw new Error(
+        `chromium 启动失败，请确认已执行 \`npx playwright install chromium\`。原始错误：${
+          err instanceof Error ? err.message : String(err)
+        }`
+      )
+    }
+
     const page = await browser.newPage({
       viewport: { width: opts.viewportWidth, height: opts.viewportHeight },
       deviceScaleFactor: 1,
@@ -85,6 +150,16 @@ export async function captureLayout(
       viewportOnly: opts.viewportOnly,
     })
 
+    // 趁页面 / 临时服务器还活着，在页面里把所有图片抓成 data URL 内联进树。
+    // 否则 writer 阶段再去 fetch 时，临时静态服务器已经在 finally 里关掉了
+    //（图片 src 是 http://127.0.0.1:<随机端口>/...），会全部拉空。
+    const urls = collectImageUrls(raw.root)
+    if (urls.length > 0) {
+      opts.onProgress?.(`inlining ${urls.length} image(s)…`)
+      const dataMap = await page.evaluate(resolveUrlsToDataUrls, urls)
+      applyResolvedUrls(raw.root, dataMap)
+    }
+
     return {
       canvasWidth: raw.canvasWidth,
       canvasHeight: raw.canvasHeight,
@@ -92,7 +167,8 @@ export async function captureLayout(
       root: raw.root,
     }
   } finally {
-    await browser.close()
+    if (browser) await browser.close()
+    if (server) await server.close()
   }
 }
 
