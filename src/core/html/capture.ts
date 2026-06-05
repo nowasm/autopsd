@@ -255,9 +255,13 @@ function walkDom(args: { viewportOnly: boolean }): {
 
   function textInfoOf(cs: CSSStyleDeclaration, text: string): CapturedNode['text'] {
     const fontSizePx = pxNum(cs.fontSize, 16)
+    const families = (cs.fontFamily || '')
+      .split(',')
+      .map((f) => f.replace(/['"]/g, '').trim())
+      .filter(Boolean)
     return {
       text: applyTransform(text, cs.textTransform),
-      fontFamily: (cs.fontFamily || '').split(',')[0].replace(/['"]/g, '').trim() || 'sans-serif',
+      fontFamilies: families.length ? families : ['sans-serif'],
       fontSizePx,
       fontWeight: parseInt(cs.fontWeight, 10) || (cs.fontWeight === 'bold' ? 700 : 400),
       italic: cs.fontStyle === 'italic' || cs.fontStyle === 'oblique',

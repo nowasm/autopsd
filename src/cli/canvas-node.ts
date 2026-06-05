@@ -1,11 +1,45 @@
 /**
  * Node 端的 canvas 工厂初始化。CLI 入口在跑任何业务代码之前必须先调用 initNodeCanvas()。
  */
-import { createCanvas as napiCreate, loadImage as napiLoad, type Canvas as NapiCanvas, type Image as NapiImage } from '@napi-rs/canvas'
+import { createCanvas as napiCreate, loadImage as napiLoad, GlobalFonts, type Canvas as NapiCanvas, type Image as NapiImage } from '@napi-rs/canvas'
 import { initializeCanvas as agInitializeCanvas } from 'ag-psd'
+import { existsSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { setCanvasFactory, type CanvasLike, type ImageLike } from '../core/canvas/factory'
 
 let inited = false
+
+/** 各平台系统字体目录 —— napi-canvas 不会自动读系统字体，渲染只用「已注册」的字体。 */
+function systemFontDirs(): string[] {
+  const home = homedir()
+  if (process.platform === 'win32') {
+    const local = process.env.LOCALAPPDATA || join(home, 'AppData', 'Local')
+    return ['C:/Windows/Fonts', join(local, 'Microsoft', 'Windows', 'Fonts')]
+  }
+  if (process.platform === 'darwin') {
+    return ['/System/Library/Fonts', '/Library/Fonts', join(home, 'Library', 'Fonts')]
+  }
+  return ['/usr/share/fonts', '/usr/local/share/fonts', join(home, '.fonts'), join(home, '.local/share/fonts')]
+}
+
+/**
+ * 把系统字体目录 + 额外目录注册进 napi-canvas，使栅格化（含文字预览）能用到这些字体。
+ * 系统目录加载很快（实测 Windows ~360 个字体 14ms）。重复调用安全。
+ * @returns 实际注册成功的字体文件数
+ */
+export function registerFonts(extraDirs: string[] = []): number {
+  let total = 0
+  for (const dir of [...systemFontDirs(), ...extraDirs]) {
+    if (!dir || !existsSync(dir)) continue
+    try {
+      total += GlobalFonts.loadFontsFromDir(dir)
+    } catch {
+      /* 跳过加载失败的目录 */
+    }
+  }
+  return total
+}
 
 export function initNodeCanvas(): void {
   if (inited) return

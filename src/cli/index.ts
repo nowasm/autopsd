@@ -129,6 +129,15 @@ program
   .option('--scale <n>', '导出缩放（2 = @2x）', '1')
   .option('--viewport-only', '只捕获首屏可见区域（默认捕获整页）', false)
   .option('--editable-text', '文字输出为可编辑文字层（默认文字栅格化、保真度更高）', false)
+  .option(
+    '--fonts <dir>',
+    '额外字体目录（可重复）；仅 --editable-text 的文字预览用，系统字体已自动注册',
+    (val: string, acc: string[]) => {
+      acc.push(val)
+      return acc
+    },
+    [] as string[]
+  )
   .option('--wait <ms|selector>', '加载后额外等待：毫秒数 或 等待某 CSS selector 出现')
   .option('-v, --verbose', '把进度信息打到 stderr', false)
   .action(async (input: string, opts: Html2PsdCliOptions) => {

@@ -9,6 +9,7 @@ import { basename, resolve } from 'node:path'
 import { parsePsdBuffer, getDocumentCompositeForAI } from '../core/psd/parser'
 import { exportPsd } from '../core/export/exporter'
 import { htmlToPsd } from '../core/html/html2psd'
+import { registerFonts } from './canvas-node'
 import {
   applyMultipleSuggestions,
   resolveSuggestionTargets,
@@ -58,6 +59,7 @@ export interface Html2PsdCliOptions {
   scale?: string
   viewportOnly?: boolean
   editableText?: boolean
+  fonts?: string[]
   wait?: string
   verbose?: boolean
 }
@@ -244,6 +246,13 @@ export async function runHtml2Psd(
   const scale = opts.scale ? Number(opts.scale) : 1
 
   if (onProgress) onProgress(`html2psd: ${input} @ ${width}x${height} scale=${scale}`)
+
+  // 注册系统字体（+ --fonts 目录），让文字预览像素能用上真实字体。
+  // 只在 --editable-text 下需要（默认模式文字本就是浏览器截图，无预览字体问题）。
+  if (opts.editableText) {
+    const count = registerFonts(opts.fonts ?? [])
+    if (onProgress) onProgress(`registered ${count} font file(s) for text preview`)
+  }
 
   const result = await htmlToPsd(input, {
     viewportWidth: width,

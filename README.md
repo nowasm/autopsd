@@ -71,8 +71,12 @@ autopsd html2psd https://example.com -o example.psd --scale 2
 > 取舍：默认为了高保真，文字是**栅格化像素**而非可编辑文字层（浏览器字体/排版无法在
 > Photoshop 里 1:1 复刻）。加 `--editable-text` 可改为输出**可编辑文字层**（带背景的
 > 按钮等会拆成「背景像素层 + 文字层」）—— 文字可改、字体/字号/颜色保留，但视觉以
-> Photoshop 用本机字体重排为准，与浏览器渲染会有差异。预览像素同样依赖本机字体，
-> 缺字体时预览显示方块，真文字数据仍正确。
+> Photoshop 用本机字体重排为准，与浏览器渲染会有差异。
+>
+> editable 模式会**自动注册系统字体**生成预览像素，并处理 `font-family` 回退链
+> （如 `Oswald, "Noto Sans SC"` 里中文自动落到 Noto Sans SC，不会变方块）。系统没装
+> 的字体可用 `--fonts <dir>` 传目录补充；PSD 文字层会为含 CJK 的文字挑回退链里的
+> CJK 字体。**请确保 Photoshop 也装了这些字体**，否则 PS 会用替代字体重排。
 
 **本地文件自动起服务**：输入是本地 `.html` 时，会自动以其所在目录起一个临时
 静态 HTTP server 再用 `http://127.0.0.1` 打开（结束即关）。这样靠运行时 JS 拉取
@@ -94,6 +98,7 @@ npx playwright install chromium
 | `--scale <n>` | 导出缩放（`2` = @2x） | `1` |
 | `--viewport-only` | 只捕获首屏（默认捕获整页 scrollHeight） | off |
 | `--editable-text` | 文字输出为可编辑文字层（默认文字栅格化、保真度更高） | off |
+| `--fonts <dir>` | 额外字体目录（可重复）；仅 `--editable-text` 预览用，系统字体已自动注册 | (none) |
 | `--wait <ms\|selector>` | 加载后额外等待：毫秒数 或 等某 CSS selector 出现 | (none) |
 | `-v, --verbose` | 进度打到 stderr | off |
 

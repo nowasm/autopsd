@@ -8,6 +8,28 @@ import type { LayerTextData, Justification } from 'ag-psd'
 import { createCanvas, type CanvasLike } from '../canvas/factory'
 import type { TextInfo } from './layout-types'
 
+/** 文字是否含 CJK / 日韩字符（这些字形 Latin 显示字体通常没有，需要回退到 CJK 字体） */
+function hasCjk(text: string): boolean {
+  return /[぀-ヿ㐀-鿿가-힯豈-﫿＀-￯]/.test(text)
+}
+
+/** 像 CJK 字体的家族名（用于在回退链里挑一个能渲染中日韩的字体） */
+const CJK_FONT_RE = /(\bSC\b|\bTC\b|\bJP\b|\bKR\b|Noto|Hei|Song|Ming|Gothic|Mincho|PingFang|YaHei|Han|思源|黑体|宋体|微软雅黑|苹方)/i
+
+/**
+ * 给 ag-psd 文字层挑一个**单一**字体名（PSD 文字层不支持回退链）：
+ * 文字含 CJK 且回退链里有 CJK 字体时用它，否则用首选字体。
+ * 这修掉了「标题 font-family: Oswald, Noto Sans SC，中文落到 Latin 字体变方块」的问题。
+ */
+function pickFontName(families: string[], text: string): string {
+  if (families.length === 0) return 'sans-serif'
+  if (hasCjk(text)) {
+    const cjk = families.find((f) => CJK_FONT_RE.test(f))
+    if (cjk) return cjk
+  }
+  return families[0]
+}
+
 function toJustification(textAlign: string): Justification {
   switch ((textAlign || '').toLowerCase()) {
     case 'right':
@@ -55,7 +77,7 @@ export function buildText(
     right: left + w,
     bottom: top + h,
     style: {
-      font: { name: info.fontFamily },
+      font: { name: pickFontName(info.fontFamilies, info.text) },
       fontSize,
       fillColor: { r: c.r, g: c.g, b: c.b },
       fauxBold: info.fontWeight >= 600,
@@ -82,7 +104,11 @@ function renderPreview(info: TextInfo, scale: number, w: number, h: number): Can
   const lineHeightCss = info.lineHeightPx
   const weight = String(info.fontWeight)
   const italic = info.italic ? 'italic ' : ''
-  ctx.font = `${italic}${weight} ${fontSizeCss}px ${info.fontFamily}`
+  // 字体名必须加引号 —— napi-canvas 解析 font 简写时，不加引号的多词字体名
+  // （如 Noto Sans SC）会解析失败、回退到默认字体导致中文渲染成方块。
+  // 用完整回退链，让 napi 逐字形回退（Latin 用 Oswald、中文回退到 Noto Sans SC）。
+  const familyList = info.fontFamilies.map((f) => `"${f}"`).join(', ')
+  ctx.font = `${italic}${weight} ${fontSizeCss}px ${familyList}`
   ctx.fillStyle = `rgba(${info.color.r}, ${info.color.g}, ${info.color.b}, ${info.color.a})`
   ctx.textBaseline = 'alphabetic'
 

@@ -20,7 +20,8 @@ export interface Rect {
 /** 可编辑文字层需要的样式信息（从 computedStyle 抽出，单位已转 px / 数值） */
 export interface TextInfo {
   text: string
-  fontFamily: string
+  /** 完整 font-family 回退链（已去引号），首项是浏览器首选字体 */
+  fontFamilies: string[]
   fontSizePx: number
   fontWeight: number
   italic: boolean
