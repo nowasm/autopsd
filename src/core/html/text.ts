@@ -182,7 +182,9 @@ function renderPreview(
   ]
   const familyList = families.map((f) => `"${f}"`).join(', ')
   ctx.font = `${italic}${weight} ${fontSizeCss}px ${familyList}`
-  ctx.fillStyle = `rgba(${info.color.r}, ${info.color.g}, ${info.color.b}, ${info.color.a})`
+  // 用满 alpha 绘制 —— 颜色的透明度由「图层 opacity」承载（见 layering），
+  // 这里再乘一遍会双重变暗（灰色文字会过淡，看起来灰色效果没还原）。
+  ctx.fillStyle = `rgb(${info.color.r}, ${info.color.g}, ${info.color.b})`
   ctx.textBaseline = 'alphabetic'
   // 应用字间距（letter-spacing）—— 否则预览看起来比原稿窄
   if (info.letterSpacingPx) {

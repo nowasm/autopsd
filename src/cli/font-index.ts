@@ -335,7 +335,9 @@ export class FontIndex {
     let bestScore = Infinity
     for (const f of faces) {
       const score = Math.abs(f.weightClass - weight) + (f.italic === italic ? 0 : 1000)
-      if (score < bestScore) {
+      // 同分（如 600 介于 Medium500/Bold700 正中、而无 SemiBold）时取较轻的一款 ——
+      // 偏粗会让字显得发胖、间距外扩，视觉上比偏细更扎眼。
+      if (score < bestScore || (score === bestScore && best && f.weightClass < best.weightClass)) {
         bestScore = score
         best = f
       }
