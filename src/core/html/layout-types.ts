@@ -80,6 +80,21 @@ export interface CapturedTree {
   root: CapturedNode
 }
 
+/** 字体面解析结果（由 CLI 侧的字体索引给出，core 不依赖具体实现） */
+export interface ResolvedFace {
+  /** PostScript 名 —— 写进 PSD 文字层，Photoshop 据此选到该字重那一款 */
+  psName: string
+  weightClass: number
+  italic: boolean
+}
+
+/** 按 family 回退链 + 字重 + 斜体解析出具体字体面；解析不到返回 null */
+export type FontResolver = (
+  families: string[],
+  weight: number,
+  italic: boolean
+) => ResolvedFace | null
+
 /** layering 产出的、面向 PSD 写出的节点 */
 export type IRNodeKind = 'group' | 'pixel' | 'text'
 

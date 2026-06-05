@@ -8,7 +8,7 @@
  */
 import type { Layer, Psd } from 'ag-psd'
 import { createCanvas, loadImage, type CanvasLike } from '../canvas/factory'
-import type { IRNode } from './layout-types'
+import type { IRNode, FontResolver } from './layout-types'
 import type { IRDocument } from './layering'
 import { buildText } from './text'
 
@@ -31,11 +31,15 @@ async function pngToCanvas(png: Uint8Array): Promise<CanvasLike | null> {
   return canvas
 }
 
-async function convertNode(node: IRNode, scale: number): Promise<Layer | null> {
+async function convertNode(
+  node: IRNode,
+  scale: number,
+  resolveFont?: FontResolver
+): Promise<Layer | null> {
   if (node.kind === 'group') {
     const children: Layer[] = []
     for (const c of node.children) {
-      const layer = await convertNode(c, scale)
+      const layer = await convertNode(c, scale, resolveFont)
       if (layer) children.push(layer)
     }
     if (children.length === 0) return null
@@ -52,7 +56,7 @@ async function convertNode(node: IRNode, scale: number): Promise<Layer | null> {
     if (!node.text) return null
     const { x, y, width, height } = node.rect
     const baseline = Math.round(node.text.baselinePx * scale)
-    const { textData, preview } = buildText(node.text, scale, x, y, width, height, baseline)
+    const { textData, preview } = buildText(node.text, scale, x, y, width, height, baseline, resolveFont)
     return {
       name: node.name,
       left: x,
@@ -85,10 +89,14 @@ async function convertNode(node: IRNode, scale: number): Promise<Layer | null> {
   }
 }
 
-export async function buildPsd(doc: IRDocument, scale: number): Promise<Psd> {
+export async function buildPsd(
+  doc: IRDocument,
+  scale: number,
+  resolveFont?: FontResolver
+): Promise<Psd> {
   const children: Layer[] = []
   for (const c of doc.root.children) {
-    const layer = await convertNode(c, scale)
+    const layer = await convertNode(c, scale, resolveFont)
     if (layer) children.push(layer)
   }
   return {

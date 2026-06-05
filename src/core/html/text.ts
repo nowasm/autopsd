@@ -6,7 +6,7 @@
  */
 import type { LayerTextData, Justification } from 'ag-psd'
 import { createCanvas, type CanvasLike } from '../canvas/factory'
-import type { TextInfo } from './layout-types'
+import type { TextInfo, FontResolver } from './layout-types'
 
 /** 文字是否含 CJK / 日韩字符（这些字形 Latin 显示字体通常没有，需要回退到 CJK 字体） */
 function hasCjk(text: string): boolean {
@@ -61,19 +61,36 @@ export function buildText(
   top: number,
   widthPx: number,
   heightPx: number,
-  baseline: number
+  baseline: number,
+  resolveFont?: FontResolver
 ): TextBuildResult {
   const fontSize = info.fontSizePx * scale
   const w = Math.max(1, Math.round(widthPx))
   const h = Math.max(1, Math.round(heightPx))
   const c = info.color
 
+  // 含 CJK 时把 CJK 字体提到回退链最前 —— 否则会选到只有拉丁字形的首选字体
+  //（如标题 Oswald），中文落到没字形的字体上。
+  let fams = info.fontFamilies
+  if (hasCjk(info.text)) {
+    const cjk = info.fontFamilies.filter((f) => CJK_FONT_RE.test(f))
+    if (cjk.length) fams = [...cjk, ...info.fontFamilies.filter((f) => !CJK_FONT_RE.test(f))]
+  }
+
+  // 优先用字体索引解析出该字重的确切字体面（PostScript 名）—— PS 会选到真实字重，
+  // 不再用 faux bold 凑（那会像描了一圈边）。解析不到才退回「家族名 + fauxBold」。
+  const face = resolveFont?.(fams, info.fontWeight, info.italic) ?? null
+  const fontName = face?.psName ?? pickFontName(info.fontFamilies, info.text)
+  // 命中真实字重就不再 faux；只有「想要粗体但只找到细体」时才补 faux
+  const fauxBold = face ? info.fontWeight >= 600 && face.weightClass < 550 : info.fontWeight >= 600
+  const fauxItalic = face ? info.italic && !face.italic : info.italic
+
   const style: LayerTextData['style'] = {
-    font: { name: pickFontName(info.fontFamilies, info.text) },
+    font: { name: fontName },
     fontSize,
     fillColor: { r: c.r, g: c.g, b: c.b },
-    fauxBold: info.fontWeight >= 600,
-    fauxItalic: info.italic,
+    fauxBold,
+    fauxItalic,
     autoLeading: true,
     tracking: fontSize > 0 ? Math.round((info.letterSpacingPx * scale * 1000) / fontSize) : 0,
   }

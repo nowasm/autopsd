@@ -7,6 +7,7 @@ import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { setCanvasFactory, type CanvasLike, type ImageLike } from '../core/canvas/factory'
+import { FontIndex } from './font-index'
 
 let inited = false
 
@@ -23,22 +24,31 @@ function systemFontDirs(): string[] {
   return ['/usr/share/fonts', '/usr/local/share/fonts', join(home, '.fonts'), join(home, '.local/share/fonts')]
 }
 
+export interface FontSetup {
+  /** napi-canvas 实际注册成功的字体文件数（供预览渲染） */
+  count: number
+  /** 字体面索引：按 family + 字重解析到确切 PostScript 名（供 PSD 文字层选真实字重） */
+  index: FontIndex
+}
+
 /**
- * 把系统字体目录 + 额外目录注册进 napi-canvas，使栅格化（含文字预览）能用到这些字体。
- * 系统目录加载很快（实测 Windows ~360 个字体 14ms）。重复调用安全。
- * @returns 实际注册成功的字体文件数
+ * 把系统字体目录 + 额外目录注册进 napi-canvas（供预览渲染），同时解析这些字体的
+ * name/OS2 表建立字体面索引（供 PSD 文字层按字重选到确切字体）。
+ * 系统目录加载很快（实测 Windows ~360 个字体注册 ~14ms、索引解析 <1s）。重复调用安全。
  */
-export function registerFonts(extraDirs: string[] = []): number {
-  let total = 0
+export function registerFonts(extraDirs: string[] = []): FontSetup {
+  const index = new FontIndex()
+  let count = 0
   for (const dir of [...systemFontDirs(), ...extraDirs]) {
     if (!dir || !existsSync(dir)) continue
     try {
-      total += GlobalFonts.loadFontsFromDir(dir)
+      count += GlobalFonts.loadFontsFromDir(dir)
     } catch {
       /* 跳过加载失败的目录 */
     }
+    index.addDir(dir)
   }
-  return total
+  return { count, index }
 }
 
 export function initNodeCanvas(): void {

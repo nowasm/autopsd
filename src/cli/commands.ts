@@ -247,11 +247,19 @@ export async function runHtml2Psd(
 
   if (onProgress) onProgress(`html2psd: ${input} @ ${width}x${height} scale=${scale}`)
 
-  // 注册系统字体（+ --fonts 目录），让文字预览像素能用上真实字体。
-  // 只在 --editable-text 下需要（默认模式文字本就是浏览器截图，无预览字体问题）。
+  // 注册系统字体（+ --fonts 目录）：预览像素用真实字体，并建立字体面索引，
+  // 让 PSD 文字层按字重选到确切字体（去掉 faux bold）。只在 --editable-text 下需要。
+  let resolveFont: import('../core/html/layout-types').FontResolver | undefined
   if (opts.editableText) {
-    const count = registerFonts(opts.fonts ?? [])
-    if (onProgress) onProgress(`registered ${count} font file(s) for text preview`)
+    const { count, index } = registerFonts(opts.fonts ?? [])
+    if (onProgress) onProgress(`registered ${count} font file(s), indexed ${index.size} families`)
+    resolveFont = (families, weight, italic) => {
+      for (const fam of families) {
+        const face = index.resolve(fam, weight, italic)
+        if (face) return face
+      }
+      return null
+    }
   }
 
   const result = await htmlToPsd(input, {
@@ -260,6 +268,7 @@ export async function runHtml2Psd(
     scale: Number.isFinite(scale) && scale > 0 ? scale : 1,
     viewportOnly: !!opts.viewportOnly,
     editableText: !!opts.editableText,
+    resolveFont,
     wait: opts.wait,
     onProgress,
   })

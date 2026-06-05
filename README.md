@@ -75,8 +75,14 @@ autopsd html2psd https://example.com -o example.psd --scale 2
 >
 > editable 模式会**自动注册系统字体**生成预览像素，并处理 `font-family` 回退链
 > （如 `Oswald, "Noto Sans SC"` 里中文自动落到 Noto Sans SC，不会变方块）。系统没装
-> 的字体可用 `--fonts <dir>` 传目录补充；PSD 文字层会为含 CJK 的文字挑回退链里的
-> CJK 字体。**请确保 Photoshop 也装了这些字体**，否则 PS 会用替代字体重排。
+> 的字体可用 `--fonts <dir>` 传目录补充。
+>
+> **字重精确还原**：editable 模式会解析已注册字体的 `name/OS2` 表建立字体面索引，
+> 按 `font-weight` 选到该字重那一款的确切字体名（PostScript 名）写进 PSD 文字层，
+> Photoshop 据此选到真实字重，而非用 faux bold 凑（那会像描了一圈边）。
+> 因此**建议安装「分字重的静态字体」**（如 `Oswald-Medium/SemiBold/Bold`、
+> `NotoSansSC-Regular/Medium/Bold`）而不是单文件可变字体 —— 可变字体只暴露一个字重，
+> 索引拿不到其余字重。位置按浏览器实际首行基线锚定（单行用点文字、多行用框文字）。
 
 **本地文件自动起服务**：输入是本地 `.html` 时，会自动以其所在目录起一个临时
 静态 HTTP server 再用 `http://127.0.0.1` 打开（结束即关）。这样靠运行时 JS 拉取

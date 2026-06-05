@@ -8,6 +8,7 @@ import { writePsd } from 'ag-psd'
 import { captureLayout } from './capture'
 import { buildIR } from './layering'
 import { buildPsd } from './writer'
+import type { FontResolver } from './layout-types'
 
 export interface Html2PsdOptions {
   /** viewport 宽，默认 1440 */
@@ -20,6 +21,8 @@ export interface Html2PsdOptions {
   viewportOnly?: boolean
   /** 文字输出为可编辑文字层（背景另成像素层），默认 false（文字栅格化高保真） */
   editableText?: boolean
+  /** 字体面解析器（editable 模式用）：按字重选到确切字体的 PostScript 名 */
+  resolveFont?: FontResolver
   /** 等待：毫秒数字串 或 CSS selector */
   wait?: string
   onProgress?: (msg: string) => void
@@ -56,7 +59,7 @@ export async function htmlToPsd(
   const ir = buildIR(tree)
 
   opts.onProgress?.('rasterizing & assembling PSD…')
-  const psd = await buildPsd(ir, scale)
+  const psd = await buildPsd(ir, scale, opts.resolveFont)
 
   const topLayerCount = psd.children?.length ?? 0
   const needsPsb =
