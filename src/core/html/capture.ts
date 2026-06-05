@@ -445,13 +445,41 @@ function walkDom(args: { viewportOnly: boolean }): {
     singleLine: boolean
   } {
     try {
-      const range = document.createRange()
-      range.selectNodeContents(el)
-      const r = range.getBoundingClientRect()
-      // 按「不同的行 y」数行数，而非 client rect 数 —— 同一行里符号/双向文本会被拆成
-      // 多个 rect（如 "▸ …" 的 ▸ 与其余各占一个 rect 但同 y），不能据此判定为多行。
+      // 只量该元素「自身文字节点」的包围盒，排除前导/中间的子元素（如文字前面的
+      // 绿色方块图标）—— 否则 selectNodeContents(el) 会把图标算进去，文字左缘偏左、
+      // 与图标贴在一起。逐个文字节点取 client rects 求并集。
+      const textNodes = Array.from(el.childNodes).filter(
+        (n) => n.nodeType === 3 && (n.textContent ?? '').trim().length > 0
+      )
+      let minX = Infinity,
+        minY = Infinity,
+        maxX = -Infinity,
+        maxY = -Infinity
       const tops = new Set<number>()
-      for (const cr of Array.from(range.getClientRects())) tops.add(Math.round(cr.top))
+      const collectRects = (rects: DOMRectList): void => {
+        for (const cr of Array.from(rects)) {
+          if (cr.width <= 0 && cr.height <= 0) continue
+          minX = Math.min(minX, cr.left)
+          minY = Math.min(minY, cr.top)
+          maxX = Math.max(maxX, cr.right)
+          maxY = Math.max(maxY, cr.bottom)
+          tops.add(Math.round(cr.top))
+        }
+      }
+      if (textNodes.length > 0) {
+        for (const tn of textNodes) {
+          const rg = document.createRange()
+          rg.selectNodeContents(tn)
+          collectRects(rg.getClientRects())
+        }
+      } else {
+        const range = document.createRange()
+        range.selectNodeContents(el)
+        collectRects(range.getClientRects())
+      }
+      const r = Number.isFinite(minX)
+        ? { left: minX, top: minY, width: maxX - minX, height: maxY - minY }
+        : { left: fallback.x, top: fallback.y, width: fallback.width, height: fallback.height }
       const lines = tops.size
       if (r.width > 0 && r.height > 0 && colorCtx) {
         colorCtx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`
