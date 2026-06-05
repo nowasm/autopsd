@@ -1,9 +1,12 @@
 /**
  * HTML → PSD 的中间数据类型（隔离截图渲染模式）。
  *
- * 渲染策略：不再从 CSS 重画，而是让浏览器渲染、对每个元素做「隔离截图」——
+ * 默认渲染策略：不从 CSS 重画，而是让浏览器渲染、对每个元素做「隔离截图」——
  * 截图时把它的子元素藏起来，只留它自身的绘制（背景/边框/渐变/阴影/文字/图片
  * 全是浏览器原样输出）。所以中间结构很薄：几何 + 分组信息 + 每个像素层的 PNG。
+ *
+ * --editable-text 模式：文字元素改为输出「可编辑文字层」，背景另截一张「只有背景
+ * 没有文字」的像素层；非文字元素仍走隔离截图。
  */
 
 /** 元素在文档坐标系里的矩形（CSS px，未乘 scale） */
@@ -12,6 +15,19 @@ export interface Rect {
   y: number
   width: number
   height: number
+}
+
+/** 可编辑文字层需要的样式信息（从 computedStyle 抽出，单位已转 px / 数值） */
+export interface TextInfo {
+  text: string
+  fontFamily: string
+  fontSizePx: number
+  fontWeight: number
+  italic: boolean
+  color: { r: number; g: number; b: number; a: number }
+  lineHeightPx: number
+  letterSpacingPx: number
+  textAlign: string
 }
 
 /**
@@ -28,10 +44,17 @@ export interface CapturedNode {
   rect: Rect
   /** 元素自身 opacity（CSS group 语义，映射到 PSD 图层/组的 opacity） */
   opacity: number
-  /** 该元素是否有「自身可见绘制」（背景/边框/阴影/文字/图片）→ 需要一个像素层 */
+  /**
+   * 是否需要保留并产出内容：有「盒子绘制」(boxPaint) 或文字 (text) 之一即为 true。
+   * 用于剪枝纯空节点。
+   */
   paint: boolean
+  /** 是否有「盒子绘制」：背景/边框/阴影/图片（不含文字）→ 需要一张背景像素层 */
+  boxPaint: boolean
+  /** 直接文本样式信息（有自身文字时存在），用于 --editable-text 模式 */
+  text?: TextInfo
   children: CapturedNode[]
-  /** Node 端隔离截图回填的 PNG 字节（仅 paint 为 true 的节点有） */
+  /** Node 端隔离截图回填的 PNG 字节 */
   png?: Uint8Array
 }
 
@@ -41,11 +64,13 @@ export interface CapturedTree {
   cssHeight: number
   /** 导出缩放（= 浏览器 deviceScaleFactor，截图像素已是 scale×） */
   scale: number
+  /** 本次是否走 --editable-text 模式 */
+  editableText: boolean
   root: CapturedNode
 }
 
 /** layering 产出的、面向 PSD 写出的节点 */
-export type IRNodeKind = 'group' | 'pixel'
+export type IRNodeKind = 'group' | 'pixel' | 'text'
 
 export interface IRNode {
   kind: IRNodeKind
@@ -54,6 +79,8 @@ export interface IRNode {
   rect: Rect
   opacity: number
   children: IRNode[]
-  /** pixel 层的像素（PNG 字节）；group 无 */
+  /** pixel 层的像素（PNG 字节）；group / text 无 */
   png?: Uint8Array
+  /** text 层的文字信息；其它 kind 无 */
+  text?: TextInfo
 }

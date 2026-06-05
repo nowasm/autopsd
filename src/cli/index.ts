@@ -128,6 +128,7 @@ program
   .option('--viewport <WxH>', '浏览器视口尺寸，如 1440x900', '1440x900')
   .option('--scale <n>', '导出缩放（2 = @2x）', '1')
   .option('--viewport-only', '只捕获首屏可见区域（默认捕获整页）', false)
+  .option('--editable-text', '文字输出为可编辑文字层（默认文字栅格化、保真度更高）', false)
   .option('--wait <ms|selector>', '加载后额外等待：毫秒数 或 等待某 CSS selector 出现')
   .option('-v, --verbose', '把进度信息打到 stderr', false)
   .action(async (input: string, opts: Html2PsdCliOptions) => {

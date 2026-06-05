@@ -57,6 +57,7 @@ export interface Html2PsdCliOptions {
   viewport?: string
   scale?: string
   viewportOnly?: boolean
+  editableText?: boolean
   wait?: string
   verbose?: boolean
 }
@@ -249,6 +250,7 @@ export async function runHtml2Psd(
     viewportHeight: height,
     scale: Number.isFinite(scale) && scale > 0 ? scale : 1,
     viewportOnly: !!opts.viewportOnly,
+    editableText: !!opts.editableText,
     wait: opts.wait,
     onProgress,
   })

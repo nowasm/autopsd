@@ -7,6 +7,9 @@
  * 不含子元素（子元素各自成层）。再配合 omitBackground 得到透明底。
  * 渐变、阴影、真实字体、抗锯齿、混合模式等全是浏览器原样输出 → 高保真。
  *
+ * --editable-text 模式：文字元素的截图把文字临时设为透明，只截背景；文字另由
+ * writer 产出可编辑文字层。
+ *
  * playwright 懒加载：只有跑 html2psd 才 import。
  */
 import { existsSync } from 'node:fs'
@@ -21,6 +24,8 @@ export interface CaptureOptions {
   scale: number
   /** true 只捕获首屏，否则整页 scrollHeight */
   viewportOnly: boolean
+  /** 文字输出为可编辑文字层（背景另截不含文字的像素层） */
+  editableText: boolean
   /** 等待：纯数字 = 额外等待毫秒；否则当 CSS selector 等待出现 */
   wait?: string
   onProgress?: (msg: string) => void
@@ -47,13 +52,14 @@ async function resolveTarget(
   return { url, server }
 }
 
-/** 注入隔离用样式表的内容：默认全隐，标记元素可见、子元素仍隐、且自身 opacity 归一。 */
+/** 隔离用样式表：默认全隐，标记元素可见、子元素仍隐、自身 opacity 归一；notext 时文字透明。 */
 const ISOLATION_CSS = `
   html.__h2p_iso, html.__h2p_iso body { background: transparent !important; }
   html.__h2p_iso *, html.__h2p_iso *::before, html.__h2p_iso *::after { visibility: hidden !important; }
   html.__h2p_iso [data-h2p-on] { visibility: visible !important; opacity: 1 !important; }
   html.__h2p_iso [data-h2p-on]::before, html.__h2p_iso [data-h2p-on]::after { visibility: visible !important; }
   html.__h2p_iso [data-h2p-on] * , html.__h2p_iso [data-h2p-on] *::before, html.__h2p_iso [data-h2p-on] *::after { visibility: hidden !important; }
+  html.__h2p_iso [data-h2p-notext] { color: transparent !important; text-shadow: none !important; }
 `
 
 export async function captureLayout(
@@ -125,44 +131,53 @@ export async function captureLayout(
       viewportOnly: opts.viewportOnly,
     })) as { cssWidth: number; cssHeight: number; root: CapturedNode }
 
-    // 收集需要像素的节点（paint=true），逐个隔离截图
-    const paintNodes: CapturedNode[] = []
+    // 决定每个节点是否需要截图（以及是否要隐藏文字只截背景）
+    const shootNodes: CapturedNode[] = []
     const collect = (n: CapturedNode): void => {
-      if (n.paint) paintNodes.push(n)
+      const need = opts.editableText ? n.boxPaint : n.paint
+      if (need) shootNodes.push(n)
       n.children.forEach(collect)
     }
     collect(tree.root)
 
-    opts.onProgress?.(`isolating ${paintNodes.length} layer(s)…`)
+    opts.onProgress?.(`isolating ${shootNodes.length} layer(s)…`)
     await page.addStyleTag({ content: ISOLATION_CSS })
     await page.evaluate(() => document.documentElement.classList.add('__h2p_iso'))
 
     const W = tree.cssWidth
     const H = tree.cssHeight
-    for (const node of paintNodes) {
+    for (const node of shootNodes) {
       const r = node.rect
-      // clip 用 CSS px，且夹进画布范围（超出会报错）
       const x = Math.max(0, Math.floor(r.x))
       const y = Math.max(0, Math.floor(r.y))
       const w = Math.min(W - x, Math.ceil(r.x + r.width) - x)
       const h = Math.min(H - y, Math.ceil(r.y + r.height) - y)
       if (w <= 0 || h <= 0) continue
+      const hideText = opts.editableText && !!node.text
       try {
-        await page.evaluate((id) => {
-          const el = document.querySelector(`[data-h2p-id="${id}"]`)
-          if (el) el.setAttribute('data-h2p-on', '1')
-        }, node.id)
+        await page.evaluate(
+          ({ id, hideText }) => {
+            const el = document.querySelector(`[data-h2p-id="${id}"]`)
+            if (el) {
+              el.setAttribute('data-h2p-on', '1')
+              if (hideText) el.setAttribute('data-h2p-notext', '1')
+            }
+          },
+          { id: node.id, hideText }
+        )
         const buf = await page.screenshot({
           clip: { x, y, width: w, height: h },
           omitBackground: true,
           type: 'png',
         })
         node.png = new Uint8Array(buf)
-        // 记下夹取后的实际 CSS 矩形，写出时按它定位（× scale）
         node.rect = { x, y, width: w, height: h }
         await page.evaluate((id) => {
           const el = document.querySelector(`[data-h2p-id="${id}"]`)
-          if (el) el.removeAttribute('data-h2p-on')
+          if (el) {
+            el.removeAttribute('data-h2p-on')
+            el.removeAttribute('data-h2p-notext')
+          }
         }, node.id)
       } catch {
         node.png = undefined
@@ -173,6 +188,7 @@ export async function captureLayout(
       cssWidth: W,
       cssHeight: H,
       scale: opts.scale,
+      editableText: opts.editableText,
       root: tree.root,
     }
   } finally {
@@ -219,18 +235,49 @@ function walkDom(args: { viewportOnly: boolean }): {
     return tag
   }
 
-  function hasOwnPaint(el: Element, cs: CSSStyleDeclaration, text: string): boolean {
+  function pxNum(v: string, fallback: number): number {
+    const m = (v || '').match(/(-?[\d.]+)px/)
+    return m ? parseFloat(m[1]) : fallback
+  }
+
+  function parseColor(v: string): { r: number; g: number; b: number; a: number } {
+    const m = (v || '').match(/rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:[\s,/]+([\d.]+))?/)
+    if (!m) return { r: 0, g: 0, b: 0, a: 1 }
+    return { r: +m[1], g: +m[2], b: +m[3], a: m[4] == null ? 1 : +m[4] }
+  }
+
+  function applyTransform(text: string, tt: string): string {
+    if (tt === 'uppercase') return text.toUpperCase()
+    if (tt === 'lowercase') return text.toLowerCase()
+    if (tt === 'capitalize') return text.replace(/\b\w/g, (c) => c.toUpperCase())
+    return text
+  }
+
+  function textInfoOf(cs: CSSStyleDeclaration, text: string): CapturedNode['text'] {
+    const fontSizePx = pxNum(cs.fontSize, 16)
+    return {
+      text: applyTransform(text, cs.textTransform),
+      fontFamily: (cs.fontFamily || '').split(',')[0].replace(/['"]/g, '').trim() || 'sans-serif',
+      fontSizePx,
+      fontWeight: parseInt(cs.fontWeight, 10) || (cs.fontWeight === 'bold' ? 700 : 400),
+      italic: cs.fontStyle === 'italic' || cs.fontStyle === 'oblique',
+      color: parseColor(cs.color),
+      lineHeightPx: pxNum(cs.lineHeight, fontSizePx * 1.2),
+      letterSpacingPx: pxNum(cs.letterSpacing, 0),
+      textAlign: cs.textAlign || 'left',
+    }
+  }
+
+  function hasBoxPaint(el: Element, cs: CSSStyleDeclaration): boolean {
     if (el.tagName === 'IMG' && (el as HTMLImageElement).currentSrc) return true
-    if (text) return true
     if (cs.backgroundColor && cs.backgroundColor !== 'rgba(0, 0, 0, 0)' && cs.backgroundColor !== 'transparent') return true
     if (cs.backgroundImage && cs.backgroundImage !== 'none') return true
     if (cs.boxShadow && cs.boxShadow !== 'none') return true
-    for (const side of ['Top', 'Right', 'Bottom', 'Left']) {
-      const w = parseFloat(cs.getPropertyValue(`border-${side.toLowerCase()}-width`))
-      const style = cs.getPropertyValue(`border-${side.toLowerCase()}-style`)
+    for (const side of ['top', 'right', 'bottom', 'left']) {
+      const w = parseFloat(cs.getPropertyValue(`border-${side}-width`))
+      const style = cs.getPropertyValue(`border-${side}-style`)
       if (w > 0 && style !== 'none' && style !== 'hidden') return true
     }
-    // ::before / ::after 伪元素带内容也算自身绘制
     for (const pseudo of ['::before', '::after']) {
       const pcs = window.getComputedStyle(el, pseudo)
       if (pcs.content && pcs.content !== 'none' && pcs.content !== 'normal') return true
@@ -258,24 +305,27 @@ function walkDom(args: { viewportOnly: boolean }): {
     }
 
     const text = directText(el)
-    const paint = hasOwnPaint(el, cs, text)
+    const boxPaint = hasBoxPaint(el, cs)
+    const paint = boxPaint || text.length > 0
 
-    // 既无自身绘制、又无保留子元素、且没尺寸 → 丢弃
     if (!paint && children.length === 0) return null
 
     const id = String(counter++)
     el.setAttribute('data-h2p-id', id)
 
     const op = parseFloat(cs.opacity)
-    return {
+    const node: CapturedNode = {
       id,
       tag: el.tagName.toLowerCase(),
       name: nameOf(el, text),
       rect: { x: r.left + scrollX, y: r.top + scrollY, width: r.width, height: r.height },
       opacity: Number.isFinite(op) ? Math.min(1, Math.max(0, op)) : 1,
       paint,
+      boxPaint,
       children,
     }
+    if (text.length > 0) node.text = textInfoOf(cs, text)
+    return node
   }
 
   const root =
@@ -287,9 +337,9 @@ function walkDom(args: { viewportOnly: boolean }): {
       rect: { x: 0, y: 0, width: cssWidth, height: cssHeight },
       opacity: 1,
       paint: false,
+      boxPaint: false,
       children: [],
     } as CapturedNode)
-  // 根矩形撑满画布，保证页面级背景铺满
   root.rect = { x: 0, y: 0, width: cssWidth, height: cssHeight }
 
   return { cssWidth, cssHeight, root }

@@ -18,6 +18,8 @@ export interface Html2PsdOptions {
   scale?: number
   /** 只捕获首屏，默认 false（整页） */
   viewportOnly?: boolean
+  /** 文字输出为可编辑文字层（背景另成像素层），默认 false（文字栅格化高保真） */
+  editableText?: boolean
   /** 等待：毫秒数字串 或 CSS selector */
   wait?: string
   onProgress?: (msg: string) => void
@@ -39,11 +41,13 @@ export async function htmlToPsd(
   opts: Html2PsdOptions = {}
 ): Promise<Html2PsdResult> {
   const scale = opts.scale && opts.scale > 0 ? opts.scale : 1
+  const editableText = opts.editableText ?? false
   const tree = await captureLayout(input, {
     viewportWidth: opts.viewportWidth ?? 1440,
     viewportHeight: opts.viewportHeight ?? 900,
     scale,
     viewportOnly: opts.viewportOnly ?? false,
+    editableText,
     wait: opts.wait,
     onProgress: opts.onProgress,
   })
@@ -52,7 +56,7 @@ export async function htmlToPsd(
   const ir = buildIR(tree)
 
   opts.onProgress?.('rasterizing & assembling PSD…')
-  const psd = await buildPsd(ir)
+  const psd = await buildPsd(ir, scale)
 
   const topLayerCount = psd.children?.length ?? 0
   const needsPsb =
@@ -65,6 +69,8 @@ export async function htmlToPsd(
     psb: needsPsb,
     // 每层裁到非透明包围盒，隔离截图多是大透明画布里的小块，能显著瘦身。
     trimImageData: true,
+    // editable 模式新建文字层的 EngineData 跨 PS 版本易读错，让 PS 按字符重排。
+    ...(editableText ? { invalidateTextLayers: true } : {}),
   })
 
   return {
