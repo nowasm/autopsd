@@ -30,7 +30,7 @@ function convert(node: CapturedNode, scale: number, editable: boolean): IRNode |
   const wantText = editable && !!node.text
   const hasOthers = childIR.length > 0 || wantText
 
-  // 该节点自身贡献的层（背景像素 / 可编辑文字）
+  // 该节点自身贡献的层（背景像素 / 可编辑文字）。opacity 先记「自身固有」透明度。
   const selfs: IRNode[] = []
   if (node.png) {
     selfs.push({
@@ -42,15 +42,24 @@ function convert(node: CapturedNode, scale: number, editable: boolean): IRNode |
       png: node.png,
     })
   }
-  if (wantText) {
-    selfs.push({ kind: 'text', name: node.name, rect, opacity: 1, children: [], text: node.text })
+  if (wantText && node.text) {
+    selfs.push({
+      kind: 'text',
+      name: node.name,
+      // 文字层用「文字实际包围盒」定位，消除 padding / 居中 / 行高偏移
+      rect: scaled(node.text.rect, scale),
+      opacity: node.text.color.a, // 半透明文字（如 rgba 白 .85）落到图层 opacity
+      children: [],
+      text: node.text,
+    })
   }
 
   // 叶子
   if (childIR.length === 0) {
     if (selfs.length === 0) return null
     if (selfs.length === 1) {
-      selfs[0].opacity = node.opacity
+      // 单层直接返回：把元素自身 opacity 乘进去
+      selfs[0].opacity *= node.opacity
       return selfs[0]
     }
     return { kind: 'group', name: node.name, rect, opacity: node.opacity, children: selfs }

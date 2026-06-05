@@ -72,18 +72,18 @@ export function buildText(
     orientation: 'horizontal',
     shapeType: 'box',
     boxBounds: [0, 0, w, h],
-    left,
-    top,
-    right: left + w,
-    bottom: top + h,
+    // 关键：文字在 PS 里靠 transform 定位（平移到 left/top）。之前漏了它，
+    // 文字会落到错误位置。boxBounds 用相对坐标，transform 负责整体平移。
+    transform: [1, 0, 0, 1, left, top],
+    antiAlias: 'smooth',
     style: {
       font: { name: pickFontName(info.fontFamilies, info.text) },
       fontSize,
       fillColor: { r: c.r, g: c.g, b: c.b },
       fauxBold: info.fontWeight >= 600,
       fauxItalic: info.italic,
-      autoLeading: false,
-      leading: info.lineHeightPx * scale,
+      // 用 PS 自动行距，避免我们塞的 line-height 让首行基线错位
+      autoLeading: true,
       tracking: fontSize > 0 ? Math.round((info.letterSpacingPx * scale * 1000) / fontSize) : 0,
     },
     paragraphStyle: { justification: toJustification(info.textAlign) },

@@ -20,11 +20,17 @@ export interface Rect {
 /** 可编辑文字层需要的样式信息（从 computedStyle 抽出，单位已转 px / 数值） */
 export interface TextInfo {
   text: string
+  /**
+   * 文字**实际渲染**的包围盒（文档坐标，CSS px）——来自 Range.getBoundingClientRect，
+   * 不是元素 border-box。这样能消除 padding / flex 居中 / line-height 带来的位置偏移。
+   */
+  rect: Rect
   /** 完整 font-family 回退链（已去引号），首项是浏览器首选字体 */
   fontFamilies: string[]
   fontSizePx: number
   fontWeight: number
   italic: boolean
+  /** 已被浏览器规范化为 rgba 的颜色（支持 oklch/lab/named 等任意 CSS 颜色） */
   color: { r: number; g: number; b: number; a: number }
   lineHeightPx: number
   letterSpacingPx: number

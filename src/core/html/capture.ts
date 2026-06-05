@@ -240,10 +240,38 @@ function walkDom(args: { viewportOnly: boolean }): {
     return m ? parseFloat(m[1]) : fallback
   }
 
+  // 用 1px canvas 把任意 CSS 颜色（rgb/hsl/#hex/named/oklch/lab/color()…）规范化为
+  // 精确 rgba。regex 只认 rgb()，会把 oklch 等新格式解析成黑色 —— 这是文字变黑的根因。
+  const colorProbe = document.createElement('canvas')
+  colorProbe.width = colorProbe.height = 1
+  const colorCtx = colorProbe.getContext('2d', { willReadFrequently: true })
   function parseColor(v: string): { r: number; g: number; b: number; a: number } {
-    const m = (v || '').match(/rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:[\s,/]+([\d.]+))?/)
-    if (!m) return { r: 0, g: 0, b: 0, a: 1 }
-    return { r: +m[1], g: +m[2], b: +m[3], a: m[4] == null ? 1 : +m[4] }
+    if (!colorCtx) return { r: 0, g: 0, b: 0, a: 1 }
+    colorCtx.clearRect(0, 0, 1, 1)
+    colorCtx.fillStyle = '#000'
+    try {
+      colorCtx.fillStyle = v
+    } catch {
+      return { r: 0, g: 0, b: 0, a: 1 }
+    }
+    colorCtx.fillRect(0, 0, 1, 1)
+    const d = colorCtx.getImageData(0, 0, 1, 1).data
+    return { r: d[0], g: d[1], b: d[2], a: d[3] / 255 }
+  }
+
+  /** 文字实际渲染包围盒（文档坐标）；取不到时退回元素盒。 */
+  function textRectOf(el: Element, fallback: { x: number; y: number; width: number; height: number }) {
+    try {
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      const r = range.getBoundingClientRect()
+      if (r.width > 0 && r.height > 0) {
+        return { x: r.left + scrollX, y: r.top + scrollY, width: r.width, height: r.height }
+      }
+    } catch {
+      /* fall through */
+    }
+    return fallback
   }
 
   function applyTransform(text: string, tt: string): string {
@@ -253,7 +281,12 @@ function walkDom(args: { viewportOnly: boolean }): {
     return text
   }
 
-  function textInfoOf(cs: CSSStyleDeclaration, text: string): CapturedNode['text'] {
+  function textInfoOf(
+    el: Element,
+    cs: CSSStyleDeclaration,
+    text: string,
+    elemRect: { x: number; y: number; width: number; height: number }
+  ): CapturedNode['text'] {
     const fontSizePx = pxNum(cs.fontSize, 16)
     const families = (cs.fontFamily || '')
       .split(',')
@@ -261,6 +294,7 @@ function walkDom(args: { viewportOnly: boolean }): {
       .filter(Boolean)
     return {
       text: applyTransform(text, cs.textTransform),
+      rect: textRectOf(el, elemRect),
       fontFamilies: families.length ? families : ['sans-serif'],
       fontSizePx,
       fontWeight: parseInt(cs.fontWeight, 10) || (cs.fontWeight === 'bold' ? 700 : 400),
@@ -318,17 +352,18 @@ function walkDom(args: { viewportOnly: boolean }): {
     el.setAttribute('data-h2p-id', id)
 
     const op = parseFloat(cs.opacity)
+    const elemRect = { x: r.left + scrollX, y: r.top + scrollY, width: r.width, height: r.height }
     const node: CapturedNode = {
       id,
       tag: el.tagName.toLowerCase(),
       name: nameOf(el, text),
-      rect: { x: r.left + scrollX, y: r.top + scrollY, width: r.width, height: r.height },
+      rect: elemRect,
       opacity: Number.isFinite(op) ? Math.min(1, Math.max(0, op)) : 1,
       paint,
       boxPaint,
       children,
     }
-    if (text.length > 0) node.text = textInfoOf(cs, text)
+    if (text.length > 0) node.text = textInfoOf(el, cs, text, elemRect)
     return node
   }
 
