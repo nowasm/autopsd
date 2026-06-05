@@ -20,6 +20,8 @@ export interface FontFace {
   italic: boolean
   /** 字体文件路径，用于按需解析 cmap 做字形覆盖查询 */
   path: string
+  /** 该字体在文件里的表目录偏移（普通字体为 0；TTC 集合里每个子字体不同） */
+  dirOffset: number
 }
 
 function readAt(fd: number, offset: number, length: number): Buffer {
@@ -112,22 +114,19 @@ function findTable(dir: Buffer, numTables: number, tag: string): [number, number
 }
 
 /** 解析 cmap（格式 4 BMP / 格式 12 全 Unicode），返回覆盖段。失败返回 null。 */
-function parseCmap(path: string): CmapRanges | null {
-  if (coverageCache.has(path)) return coverageCache.get(path) ?? null
+function parseCmap(path: string, dirOffset: number): CmapRanges | null {
+  const cacheKey = `${path}:${dirOffset}`
+  if (coverageCache.has(cacheKey)) return coverageCache.get(cacheKey) ?? null
   let result: CmapRanges | null = null
   let fd: number | null = null
   try {
     fd = openSync(path, 'r')
-    const header = readAt(fd, 0, 12)
-    if (header.readUInt32BE(0) === 0x74746366) {
-      coverageCache.set(path, null)
-      return null
-    }
+    const header = readAt(fd, dirOffset, 12)
     const numTables = header.readUInt16BE(4)
-    const dir = readAt(fd, 12, numTables * 16)
+    const dir = readAt(fd, dirOffset + 12, numTables * 16)
     const cmap = findTable(dir, numTables, 'cmap')
     if (!cmap) {
-      coverageCache.set(path, null)
+      coverageCache.set(cacheKey, null)
       return null
     }
     const [cmapOff, cmapLen] = cmap
@@ -152,7 +151,7 @@ function parseCmap(path: string): CmapRanges | null {
       }
     }
     if (bestOff < 0) {
-      coverageCache.set(path, null)
+      coverageCache.set(cacheKey, null)
       return null
     }
     const format = tbl.readUInt16BE(bestOff)
@@ -180,7 +179,7 @@ function parseCmap(path: string): CmapRanges | null {
         ends.push(end)
       }
     } else {
-      coverageCache.set(path, null)
+      coverageCache.set(cacheKey, null)
       return null
     }
     result = { starts, ends }
@@ -189,80 +188,99 @@ function parseCmap(path: string): CmapRanges | null {
   } finally {
     if (fd !== null) closeSync(fd)
   }
-  coverageCache.set(path, result)
+  coverageCache.set(cacheKey, result)
   return result
 }
 
-/** 某字体是否覆盖某码点（有可渲染字形） */
-export function fontCovers(path: string, codepoint: number): boolean {
-  const r = parseCmap(path)
+/** 某字体面是否覆盖某码点（有可渲染字形） */
+export function fontCovers(path: string, dirOffset: number, codepoint: number): boolean {
+  const r = parseCmap(path, dirOffset)
   if (!r) return false
-  // 段已按 cmap 顺序（升序），线性/二分都行；段数通常不多，线性足够
   for (let i = 0; i < r.starts.length; i++) {
     if (codepoint >= r.starts[i] && codepoint <= r.ends[i]) return true
   }
   return false
 }
 
-/** 解析单个字体文件（ttf/otf）。失败返回 null。TTC 集合暂不处理。 */
-export function parseFontFile(path: string): FontFace | null {
+/** 解析文件里偏移 dirOffset 处的单个字体（普通字体 dirOffset=0；TTC 子字体各异）。 */
+function parseFontAt(fd: number, path: string, dirOffset: number): FontFace | null {
+  const header = readAt(fd, dirOffset, 12)
+  const numTables = header.readUInt16BE(4)
+  const dir = readAt(fd, dirOffset + 12, numTables * 16)
+  let nameOff = 0
+  let nameLen = 0
+  let os2Off = 0
+  let os2Len = 0
+  let headOff = 0
+  let headLen = 0
+  for (let i = 0; i < numTables; i++) {
+    const rec = i * 16
+    const t = dir.slice(rec, rec + 4).toString('latin1')
+    const off = dir.readUInt32BE(rec + 8)
+    const len = dir.readUInt32BE(rec + 12)
+    if (t === 'name') {
+      nameOff = off
+      nameLen = len
+    } else if (t === 'OS/2') {
+      os2Off = off
+      os2Len = len
+    } else if (t === 'head') {
+      headOff = off
+      headLen = len
+    }
+  }
+  if (!nameOff) return null
+  const names = parseNameTable(readAt(fd, nameOff, nameLen), [1, 2, 4, 6, 16, 17])
+  const family = names.get(16) || names.get(1) || ''
+  const psName = names.get(6) || names.get(4) || family
+  if (!family || !psName) return null
+
+  let weightClass = 400
+  let italic = false
+  if (os2Off && os2Len >= 64) {
+    const os2 = readAt(fd, os2Off, 64)
+    weightClass = os2.readUInt16BE(4)
+    const fsSelection = os2.readUInt16BE(62)
+    italic = (fsSelection & 0x01) !== 0
+  } else if (headOff && headLen >= 46) {
+    const head = readAt(fd, headOff, 46)
+    const macStyle = head.readUInt16BE(44)
+    italic = (macStyle & 0x02) !== 0
+    if (macStyle & 0x01) weightClass = 700
+  }
+  const style = names.get(17) || names.get(2) || ''
+  const sw = styleToWeight(style)
+  if (sw != null) weightClass = sw
+  if (/italic|oblique/i.test(style)) italic = true
+  return { family, psName, weightClass, italic, path, dirOffset }
+}
+
+/**
+ * 解析单个字体文件，返回其中所有字体面。
+ *  - 普通 ttf/otf：1 个面。
+ *  - TTC 集合（.ttc，如 Windows 的微软雅黑 msyh.ttc / 宋体 simsun.ttc）：每个子字体一个面。
+ */
+export function parseFontFile(path: string): FontFace[] {
   let fd: number | null = null
   try {
     fd = openSync(path, 'r')
-    const header = readAt(fd, 0, 12)
-    const tag = header.readUInt32BE(0)
-    if (tag === 0x74746366) return null // 'ttcf' 集合，跳过
-    const numTables = header.readUInt16BE(4)
-    const dir = readAt(fd, 12, numTables * 16)
-    let nameOff = 0
-    let nameLen = 0
-    let os2Off = 0
-    let os2Len = 0
-    let headOff = 0
-    let headLen = 0
-    for (let i = 0; i < numTables; i++) {
-      const rec = i * 16
-      const t = dir.slice(rec, rec + 4).toString('latin1')
-      const off = dir.readUInt32BE(rec + 8)
-      const len = dir.readUInt32BE(rec + 12)
-      if (t === 'name') {
-        nameOff = off
-        nameLen = len
-      } else if (t === 'OS/2') {
-        os2Off = off
-        os2Len = len
-      } else if (t === 'head') {
-        headOff = off
-        headLen = len
+    const tag = readAt(fd, 0, 4).readUInt32BE(0)
+    if (tag === 0x74746366) {
+      // 'ttcf' 集合：u32 version, u32 numFonts, u32 offsets[]
+      const head = readAt(fd, 0, 12)
+      const numFonts = head.readUInt32BE(8)
+      const offsets = readAt(fd, 12, numFonts * 4)
+      const out: FontFace[] = []
+      for (let i = 0; i < numFonts; i++) {
+        const face = parseFontAt(fd, path, offsets.readUInt32BE(i * 4))
+        if (face) out.push(face)
       }
+      return out
     }
-    if (!nameOff) return null
-    const names = parseNameTable(readAt(fd, nameOff, nameLen), [1, 2, 4, 6, 16, 17])
-    const family = names.get(16) || names.get(1) || ''
-    const psName = names.get(6) || names.get(4) || family
-    if (!family || !psName) return null
-
-    let weightClass = 400
-    let italic = false
-    if (os2Off && os2Len >= 64) {
-      const os2 = readAt(fd, os2Off, 64)
-      weightClass = os2.readUInt16BE(4)
-      const fsSelection = os2.readUInt16BE(62)
-      italic = (fsSelection & 0x01) !== 0
-    } else if (headOff && headLen >= 46) {
-      const head = readAt(fd, headOff, 46)
-      const macStyle = head.readUInt16BE(44)
-      italic = (macStyle & 0x02) !== 0
-      if (macStyle & 0x01) weightClass = 700
-    }
-    // 样式名推断优先（OS/2 weight 在个别字体里不标准）
-    const style = names.get(17) || names.get(2) || ''
-    const sw = styleToWeight(style)
-    if (sw != null) weightClass = sw
-    if (/italic|oblique/i.test(style)) italic = true
-    return { family, psName, weightClass, italic, path }
+    const face = parseFontAt(fd, path, 0)
+    return face ? [face] : []
   } catch {
-    return null
+    return []
   } finally {
     if (fd !== null) closeSync(fd)
   }
@@ -291,15 +309,14 @@ export class FontIndex {
     let n = 0
     for (const name of entries) {
       const ext = extname(name).toLowerCase()
-      if (ext !== '.ttf' && ext !== '.otf') continue
+      if (ext !== '.ttf' && ext !== '.otf' && ext !== '.ttc') continue
       const full = join(dir, name)
       try {
         if (!statSync(full).isFile()) continue
       } catch {
         continue
       }
-      const face = parseFontFile(full)
-      if (face) {
+      for (const face of parseFontFile(full)) {
         this.add(face)
         n++
       }
@@ -356,7 +373,7 @@ export class FontIndex {
 
     const pickFor = (cp: number): FontFace => {
       for (const f of candidates) {
-        if (fontCovers(f.path, cp)) return f
+        if (fontCovers(f.path, f.dirOffset, cp)) return f
       }
       return candidates[0] // 都不覆盖：退回首选（会是方块，已尽力）
     }
