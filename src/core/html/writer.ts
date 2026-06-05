@@ -51,7 +51,8 @@ async function convertNode(node: IRNode, scale: number): Promise<Layer | null> {
   if (node.kind === 'text') {
     if (!node.text) return null
     const { x, y, width, height } = node.rect
-    const { textData, preview } = buildText(node.text, scale, x, y, width, height)
+    const baseline = Math.round(node.text.baselinePx * scale)
+    const { textData, preview } = buildText(node.text, scale, x, y, width, height, baseline)
     return {
       name: node.name,
       left: x,

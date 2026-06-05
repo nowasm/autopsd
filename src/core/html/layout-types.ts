@@ -25,6 +25,10 @@ export interface TextInfo {
    * 不是元素 border-box。这样能消除 padding / flex 居中 / line-height 带来的位置偏移。
    */
   rect: Rect
+  /** 首行基线的文档 y（CSS px）。点文字用它精确锚定，PS 里位置才与浏览器一致 */
+  baselinePx: number
+  /** 是否单行（单行用点文字精确定位；多行回退到 box 文字以支持换行） */
+  singleLine: boolean
   /** 完整 font-family 回退链（已去引号），首项是浏览器首选字体 */
   fontFamilies: string[]
   fontSizePx: number

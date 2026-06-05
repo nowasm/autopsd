@@ -60,34 +60,45 @@ export function buildText(
   left: number,
   top: number,
   widthPx: number,
-  heightPx: number
+  heightPx: number,
+  baseline: number
 ): TextBuildResult {
   const fontSize = info.fontSizePx * scale
   const w = Math.max(1, Math.round(widthPx))
   const h = Math.max(1, Math.round(heightPx))
   const c = info.color
 
-  const textData: LayerTextData = {
-    text: info.text,
-    orientation: 'horizontal',
-    shapeType: 'box',
-    boxBounds: [0, 0, w, h],
-    // 关键：文字在 PS 里靠 transform 定位（平移到 left/top）。之前漏了它，
-    // 文字会落到错误位置。boxBounds 用相对坐标，transform 负责整体平移。
-    transform: [1, 0, 0, 1, left, top],
-    antiAlias: 'smooth',
-    style: {
-      font: { name: pickFontName(info.fontFamilies, info.text) },
-      fontSize,
-      fillColor: { r: c.r, g: c.g, b: c.b },
-      fauxBold: info.fontWeight >= 600,
-      fauxItalic: info.italic,
-      // 用 PS 自动行距，避免我们塞的 line-height 让首行基线错位
-      autoLeading: true,
-      tracking: fontSize > 0 ? Math.round((info.letterSpacingPx * scale * 1000) / fontSize) : 0,
-    },
-    paragraphStyle: { justification: toJustification(info.textAlign) },
+  const style: LayerTextData['style'] = {
+    font: { name: pickFontName(info.fontFamilies, info.text) },
+    fontSize,
+    fillColor: { r: c.r, g: c.g, b: c.b },
+    fauxBold: info.fontWeight >= 600,
+    fauxItalic: info.italic,
+    autoLeading: true,
+    tracking: fontSize > 0 ? Math.round((info.letterSpacingPx * scale * 1000) / fontSize) : 0,
   }
+
+  // 单行：用「点文字」锚定到首行基线 —— PS 点文字的 transform ty 就是基线，无行距
+  // 歧义，位置与浏览器一致。多行：回退 box 文字（支持换行），transform 落在盒顶。
+  const textData: LayerTextData = info.singleLine
+    ? {
+        text: info.text,
+        orientation: 'horizontal',
+        transform: [1, 0, 0, 1, left, baseline],
+        antiAlias: 'smooth',
+        style,
+        paragraphStyle: { justification: 'left' },
+      }
+    : {
+        text: info.text,
+        orientation: 'horizontal',
+        shapeType: 'box',
+        boxBounds: [0, 0, w, h],
+        transform: [1, 0, 0, 1, left, top],
+        antiAlias: 'smooth',
+        style,
+        paragraphStyle: { justification: toJustification(info.textAlign) },
+      }
 
   const preview = renderPreview(info, scale, w, h)
   return { textData, preview }

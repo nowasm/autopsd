@@ -259,19 +259,40 @@ function walkDom(args: { viewportOnly: boolean }): {
     return { r: d[0], g: d[1], b: d[2], a: d[3] / 255 }
   }
 
-  /** 文字实际渲染包围盒（文档坐标）；取不到时退回元素盒。 */
-  function textRectOf(el: Element, fallback: { x: number; y: number; width: number; height: number }) {
+  /**
+   * 文字实际渲染包围盒（文档坐标）+ 首行基线 + 是否单行。
+   * 基线按 CSS 行内盒模型算：行盒顶 + 半行距 + ascent（ascent 用页面已渲染字体测量）。
+   */
+  function textGeom(
+    el: Element,
+    cs: CSSStyleDeclaration,
+    text: string,
+    fallback: { x: number; y: number; width: number; height: number }
+  ): { rect: { x: number; y: number; width: number; height: number }; baselinePx: number; singleLine: boolean } {
     try {
       const range = document.createRange()
       range.selectNodeContents(el)
       const r = range.getBoundingClientRect()
-      if (r.width > 0 && r.height > 0) {
-        return { x: r.left + scrollX, y: r.top + scrollY, width: r.width, height: r.height }
+      const lines = range.getClientRects().length
+      if (r.width > 0 && r.height > 0 && colorCtx) {
+        colorCtx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`
+        const tm = colorCtx.measureText(text)
+        const asc = tm.fontBoundingBoxAscent || pxNum(cs.fontSize, 16) * 0.8
+        const desc = tm.fontBoundingBoxDescent || pxNum(cs.fontSize, 16) * 0.2
+        const fs = pxNum(cs.fontSize, 16)
+        const lh = cs.lineHeight === 'normal' ? asc + desc : pxNum(cs.lineHeight, fs * 1.2)
+        const halfLead = (lh - (asc + desc)) / 2
+        const baseline = r.top + halfLead + asc + scrollY
+        return {
+          rect: { x: r.left + scrollX, y: r.top + scrollY, width: r.width, height: r.height },
+          baselinePx: baseline,
+          singleLine: lines <= 1,
+        }
       }
     } catch {
       /* fall through */
     }
-    return fallback
+    return { rect: fallback, baselinePx: fallback.y + fallback.height * 0.8, singleLine: true }
   }
 
   function applyTransform(text: string, tt: string): string {
@@ -292,9 +313,12 @@ function walkDom(args: { viewportOnly: boolean }): {
       .split(',')
       .map((f) => f.replace(/['"]/g, '').trim())
       .filter(Boolean)
+    const geom = textGeom(el, cs, text, elemRect)
     return {
       text: applyTransform(text, cs.textTransform),
-      rect: textRectOf(el, elemRect),
+      rect: geom.rect,
+      baselinePx: geom.baselinePx,
+      singleLine: geom.singleLine,
       fontFamilies: families.length ? families : ['sans-serif'],
       fontSizePx,
       fontWeight: parseInt(cs.fontWeight, 10) || (cs.fontWeight === 'bold' ? 700 : 400),
