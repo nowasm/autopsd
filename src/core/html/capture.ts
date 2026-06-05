@@ -16,6 +16,7 @@ import { existsSync } from 'node:fs'
 import { resolve, dirname, basename } from 'node:path'
 import type { CapturedNode, CapturedTree } from './layout-types'
 import { startStaticServer, type StaticServer } from './serve'
+import { createCanvas, loadImage } from '../canvas/factory'
 
 export interface CaptureOptions {
   viewportWidth: number
@@ -60,6 +61,7 @@ const ISOLATION_CSS = `
   html.__h2p_iso [data-h2p-on]::before, html.__h2p_iso [data-h2p-on]::after { visibility: visible !important; }
   html.__h2p_iso [data-h2p-on] * , html.__h2p_iso [data-h2p-on] *::before, html.__h2p_iso [data-h2p-on] *::after { visibility: hidden !important; }
   html.__h2p_iso [data-h2p-notext] { color: transparent !important; text-shadow: none !important; }
+  html.__h2p_iso [data-h2p-measure] { background: transparent !important; border-color: transparent !important; box-shadow: none !important; outline: none !important; }
 `
 
 /** 去掉字体名尾部的字重/样式词（如 "Noto Sans SC Thin" → "Noto Sans SC"），
@@ -127,6 +129,90 @@ async function applyPlatformFonts(
     }
   }
   await cdp.detach().catch(() => {})
+}
+
+/**
+ * 逐段文字单独隔离截图（只显示文字、背景/边框/子元素全隐），从像素扫出墨迹最顶端
+ * 一行，得到真实基线 = 墨迹顶(文档 px) + inkAscent。覆盖 node.text.baselinePx。
+ * 必须在注入隔离样式、加上 __h2p_iso 类之后调用。
+ */
+async function measureBaselines(
+  page: import('playwright').Page,
+  root: CapturedNode,
+  W: number,
+  H: number,
+  scale: number,
+  onProgress?: (m: string) => void
+): Promise<void> {
+  const textNodes: CapturedNode[] = []
+  const collect = (n: CapturedNode): void => {
+    if (n.text) textNodes.push(n)
+    n.children.forEach(collect)
+  }
+  collect(root)
+  if (textNodes.length === 0) return
+  onProgress?.(`measuring baselines for ${textNodes.length} text node(s)…`)
+
+  for (const node of textNodes) {
+    const r = node.rect
+    const x = Math.max(0, Math.floor(r.x))
+    const y = Math.max(0, Math.floor(r.y))
+    const w = Math.min(W - x, Math.ceil(r.x + r.width) - x)
+    const h = Math.min(H - y, Math.ceil(r.y + r.height) - y)
+    if (w <= 0 || h <= 0 || !node.text) continue
+    try {
+      await page.evaluate((id) => {
+        const el = document.querySelector(`[data-h2p-id="${id}"]`)
+        if (el) {
+          el.setAttribute('data-h2p-on', '1')
+          el.setAttribute('data-h2p-measure', '1')
+        }
+      }, node.id)
+      const buf = await page.screenshot({
+        clip: { x, y, width: w, height: h },
+        omitBackground: true,
+        type: 'png',
+      })
+      await page.evaluate((id) => {
+        const el = document.querySelector(`[data-h2p-id="${id}"]`)
+        if (el) {
+          el.removeAttribute('data-h2p-on')
+          el.removeAttribute('data-h2p-measure')
+        }
+      }, node.id)
+
+      const inkTopRow = await topInkRow(buf)
+      if (inkTopRow >= 0) {
+        const inkTopCss = y + inkTopRow / scale
+        node.text.baselinePx = inkTopCss + node.text.inkAscentPx
+      }
+    } catch {
+      /* 测不到则保留按度量算出的 baselinePx */
+    }
+  }
+}
+
+/** 解码 PNG，返回第一行含非透明像素的行号（截图像素坐标）；全透明返回 -1。 */
+async function topInkRow(png: Uint8Array): Promise<number> {
+  let img
+  try {
+    img = await loadImage(png)
+  } catch {
+    return -1
+  }
+  const w = (img as { width?: number }).width ?? 0
+  const h = (img as { height?: number }).height ?? 0
+  if (w <= 0 || h <= 0) return -1
+  const canvas = createCanvas(w, h)
+  const ctx = canvas.getContext('2d') as unknown as CanvasRenderingContext2D
+  ctx.drawImage(img as unknown as CanvasImageSource, 0, 0)
+  const data = ctx.getImageData(0, 0, w, h).data
+  for (let row = 0; row < h; row++) {
+    for (let col = 0; col < w; col++) {
+      if (data[(row * w + col) * 4 + 3] > 16) return row
+    }
+  }
+  return -1
 }
 
 export async function captureLayout(
@@ -223,6 +309,13 @@ export async function captureLayout(
 
     const W = tree.cssWidth
     const H = tree.cssHeight
+
+    // editable 模式：逐段文字单独截图（只留文字、隐藏背景/子元素），从像素测出墨迹
+    // 最顶端，baseline = 墨迹顶 + inkAscent。这比按字体度量「算」基线更准，能钉住
+    // flex 居中等场景。
+    if (opts.editableText) {
+      await measureBaselines(page, tree.root, W, H, opts.scale, opts.onProgress)
+    }
     for (const node of shootNodes) {
       const r = node.rect
       const x = Math.max(0, Math.floor(r.x))
@@ -345,7 +438,12 @@ function walkDom(args: { viewportOnly: boolean }): {
     cs: CSSStyleDeclaration,
     text: string,
     fallback: { x: number; y: number; width: number; height: number }
-  ): { rect: { x: number; y: number; width: number; height: number }; baselinePx: number; singleLine: boolean } {
+  ): {
+    rect: { x: number; y: number; width: number; height: number }
+    baselinePx: number
+    inkAscentPx: number
+    singleLine: boolean
+  } {
     try {
       const range = document.createRange()
       range.selectNodeContents(el)
@@ -364,16 +462,24 @@ function walkDom(args: { viewportOnly: boolean }): {
         const lh = cs.lineHeight === 'normal' ? asc + desc : pxNum(cs.lineHeight, fs * 1.2)
         const halfLead = (lh - (asc + desc)) / 2
         const baseline = r.top + halfLead + asc + scrollY
+        // 实际墨迹 ascent（从基线到墨迹最顶）：用于「像素测墨迹顶 + ascent = 基线」
+        const inkAscent = tm.actualBoundingBoxAscent || asc
         return {
           rect: { x: r.left + scrollX, y: r.top + scrollY, width: r.width, height: r.height },
           baselinePx: baseline,
+          inkAscentPx: inkAscent,
           singleLine: lines <= 1,
         }
       }
     } catch {
       /* fall through */
     }
-    return { rect: fallback, baselinePx: fallback.y + fallback.height * 0.8, singleLine: true }
+    return {
+      rect: fallback,
+      baselinePx: fallback.y + fallback.height * 0.8,
+      inkAscentPx: fallback.height * 0.8,
+      singleLine: true,
+    }
   }
 
   function applyTransform(text: string, tt: string): string {
@@ -399,6 +505,7 @@ function walkDom(args: { viewportOnly: boolean }): {
       text: applyTransform(text, cs.textTransform),
       rect: geom.rect,
       baselinePx: geom.baselinePx,
+      inkAscentPx: geom.inkAscentPx,
       singleLine: geom.singleLine,
       fontFamilies: families.length ? families : ['sans-serif'],
       fontSizePx,

@@ -119,18 +119,14 @@ export function buildText(
     }
   }
 
-  // 经验校正：对照 Photoshop 实际导出测得，PS 渲染**大号中文 Noto 点文字**时，
-  // 首行基线会比锚点偏高约 0.18em（小字号≈0，fs21~23 约高 4px；拉丁字体不受影响）。
-  // 把锚点相应下移，让 PS 落到正确基线。预览仍按原基线绘制，保持浏览器一致。
-  const psBaselineFix = hasCjk(info.text) && fontSize >= 18 ? Math.round(fontSize * 0.18) : 0
-
-  // 单行：用「点文字」锚定到首行基线 —— PS 点文字的 transform ty 就是基线，无行距
-  // 歧义，位置与浏览器一致。多行：回退 box 文字（支持换行），transform 落在盒顶。
+  // 单行：用「点文字」锚定到首行基线 —— baseline 现由 capture 端「像素测量」得到
+  //（墨迹顶 + 实际 ascent），flex 居中等场景也准；PS 点文字的 transform ty 就是基线。
+  // 多行：回退 box 文字（支持换行），transform 落在盒顶。
   const textData: LayerTextData = info.singleLine
     ? {
         text: info.text,
         orientation: 'horizontal',
-        transform: [1, 0, 0, 1, left, baseline + psBaselineFix],
+        transform: [1, 0, 0, 1, left, baseline],
         antiAlias: 'smooth',
         style,
         ...(styleRuns ? { styleRuns } : {}),
