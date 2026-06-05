@@ -18,6 +18,8 @@ export interface FontFace {
   psName: string
   weightClass: number
   italic: boolean
+  /** 字体文件路径，用于按需解析 cmap 做字形覆盖查询 */
+  path: string
 }
 
 function readAt(fd: number, offset: number, length: number): Buffer {
@@ -88,6 +90,120 @@ function styleToWeight(style: string): number | null {
   return null
 }
 
+// ----- cmap 字形覆盖：按需解析某个字体的 cmap，查询某码点是否有字形 -----
+
+interface CmapRanges {
+  // 升序、不重叠的 [start, end] 段（覆盖即有字形）
+  starts: number[]
+  ends: number[]
+}
+
+const coverageCache = new Map<string, CmapRanges | null>()
+
+/** 在给定字体表目录里找某张表的 [offset, length] */
+function findTable(dir: Buffer, numTables: number, tag: string): [number, number] | null {
+  for (let i = 0; i < numTables; i++) {
+    const rec = i * 16
+    if (dir.slice(rec, rec + 4).toString('latin1') === tag) {
+      return [dir.readUInt32BE(rec + 8), dir.readUInt32BE(rec + 12)]
+    }
+  }
+  return null
+}
+
+/** 解析 cmap（格式 4 BMP / 格式 12 全 Unicode），返回覆盖段。失败返回 null。 */
+function parseCmap(path: string): CmapRanges | null {
+  if (coverageCache.has(path)) return coverageCache.get(path) ?? null
+  let result: CmapRanges | null = null
+  let fd: number | null = null
+  try {
+    fd = openSync(path, 'r')
+    const header = readAt(fd, 0, 12)
+    if (header.readUInt32BE(0) === 0x74746366) {
+      coverageCache.set(path, null)
+      return null
+    }
+    const numTables = header.readUInt16BE(4)
+    const dir = readAt(fd, 12, numTables * 16)
+    const cmap = findTable(dir, numTables, 'cmap')
+    if (!cmap) {
+      coverageCache.set(path, null)
+      return null
+    }
+    const [cmapOff, cmapLen] = cmap
+    const tbl = readAt(fd, cmapOff, cmapLen)
+    const nSub = tbl.readUInt16BE(2)
+    // 选最合适的 Unicode 子表：优先 (3,10)/(3,1)/(0,*)
+    let bestOff = -1
+    let bestScore = -1
+    for (let i = 0; i < nSub; i++) {
+      const rec = 4 + i * 8
+      const plat = tbl.readUInt16BE(rec)
+      const enc = tbl.readUInt16BE(rec + 2)
+      const off = tbl.readUInt32BE(rec + 4)
+      let score = -1
+      if (plat === 3 && enc === 10) score = 4
+      else if (plat === 3 && enc === 1) score = 3
+      else if (plat === 0) score = 2
+      else if (plat === 3 && enc === 0) score = 1
+      if (score > bestScore) {
+        bestScore = score
+        bestOff = off
+      }
+    }
+    if (bestOff < 0) {
+      coverageCache.set(path, null)
+      return null
+    }
+    const format = tbl.readUInt16BE(bestOff)
+    const starts: number[] = []
+    const ends: number[] = []
+    if (format === 4) {
+      const segX2 = tbl.readUInt16BE(bestOff + 6)
+      const segCount = segX2 / 2
+      const endBase = bestOff + 14
+      const startBase = endBase + segX2 + 2
+      for (let s = 0; s < segCount; s++) {
+        const end = tbl.readUInt16BE(endBase + s * 2)
+        const start = tbl.readUInt16BE(startBase + s * 2)
+        if (start > end || start === 0xffff) continue
+        starts.push(start)
+        ends.push(end)
+      }
+    } else if (format === 12) {
+      const nGroups = tbl.readUInt32BE(bestOff + 12)
+      let g = bestOff + 16
+      for (let i = 0; i < nGroups; i++, g += 12) {
+        const start = tbl.readUInt32BE(g)
+        const end = tbl.readUInt32BE(g + 4)
+        starts.push(start)
+        ends.push(end)
+      }
+    } else {
+      coverageCache.set(path, null)
+      return null
+    }
+    result = { starts, ends }
+  } catch {
+    result = null
+  } finally {
+    if (fd !== null) closeSync(fd)
+  }
+  coverageCache.set(path, result)
+  return result
+}
+
+/** 某字体是否覆盖某码点（有可渲染字形） */
+export function fontCovers(path: string, codepoint: number): boolean {
+  const r = parseCmap(path)
+  if (!r) return false
+  // 段已按 cmap 顺序（升序），线性/二分都行；段数通常不多，线性足够
+  for (let i = 0; i < r.starts.length; i++) {
+    if (codepoint >= r.starts[i] && codepoint <= r.ends[i]) return true
+  }
+  return false
+}
+
 /** 解析单个字体文件（ttf/otf）。失败返回 null。TTC 集合暂不处理。 */
 export function parseFontFile(path: string): FontFace | null {
   let fd: number | null = null
@@ -144,7 +260,7 @@ export function parseFontFile(path: string): FontFace | null {
     const sw = styleToWeight(style)
     if (sw != null) weightClass = sw
     if (/italic|oblique/i.test(style)) italic = true
-    return { family, psName, weightClass, italic }
+    return { family, psName, weightClass, italic, path }
   } catch {
     return null
   } finally {
@@ -208,6 +324,53 @@ export class FontIndex {
       }
     }
     return best
+  }
+
+  /**
+   * 把一段文字按「哪个字体能渲染该字符」切成多个 run（用于 PSD styleRuns），实现
+   * 浏览器式的逐字形回退：覆盖不到主字体的字符（如 ▸ 不在 Noto Sans SC 里）会落到
+   * 回退链 / 符号字体里能渲染它的那一款。
+   *
+   * @param families  CSS font-family 回退链
+   * @param fallbacks 额外兜底家族（系统符号字体等）
+   * @returns runs：每段含 length（UTF-16 码元数）+ 字体面；只有 1 段时表示整段同字体
+   */
+  resolveRuns(
+    families: string[],
+    fallbacks: string[],
+    weight: number,
+    italic: boolean,
+    text: string
+  ): Array<{ length: number; face: FontFace }> {
+    // 候选字体面（按家族链 + 兜底家族顺序，各取该字重一款），去重
+    const candidates: FontFace[] = []
+    const seen = new Set<string>()
+    for (const fam of [...families, ...fallbacks]) {
+      const face = this.resolve(fam, weight, italic)
+      if (face && !seen.has(face.psName)) {
+        seen.add(face.psName)
+        candidates.push(face)
+      }
+    }
+    if (candidates.length === 0) return []
+
+    const pickFor = (cp: number): FontFace => {
+      for (const f of candidates) {
+        if (fontCovers(f.path, cp)) return f
+      }
+      return candidates[0] // 都不覆盖：退回首选（会是方块，已尽力）
+    }
+
+    const runs: Array<{ length: number; face: FontFace }> = []
+    for (const ch of text) {
+      const cp = ch.codePointAt(0) ?? 0
+      const units = ch.length // UTF-16 码元数（代理对为 2）
+      const face = pickFor(cp)
+      const last = runs[runs.length - 1]
+      if (last && last.face.psName === face.psName) last.length += units
+      else runs.push({ length: units, face })
+    }
+    return runs
   }
 
   get size(): number {

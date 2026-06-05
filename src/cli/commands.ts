@@ -253,12 +253,22 @@ export async function runHtml2Psd(
   if (opts.editableText) {
     const { count, index } = registerFonts(opts.fonts ?? [])
     if (onProgress) onProgress(`registered ${count} font file(s), indexed ${index.size} families`)
-    resolveFont = (families, weight, italic) => {
-      for (const fam of families) {
-        const face = index.resolve(fam, weight, italic)
-        if (face) return face
-      }
-      return null
+    // 兜底家族：覆盖不到字符时（如 ▸ 不在 Noto Sans SC 里）回退到这些广覆盖系统字体
+    const fallbacks =
+      process.platform === 'win32'
+        ? ['Segoe UI Symbol', 'Segoe UI', 'Microsoft YaHei', 'SimSun', 'Arial', 'Segoe UI Emoji']
+        : process.platform === 'darwin'
+          ? ['Apple Symbols', 'PingFang SC', 'Helvetica', 'Apple Color Emoji']
+          : ['Noto Sans Symbols', 'Noto Sans CJK SC', 'DejaVu Sans']
+    resolveFont = (families, weight, italic, text) => {
+      const runs = index.resolveRuns(families, fallbacks, weight, italic, text)
+      if (runs.length === 0) return null
+      return runs.map((r) => ({
+        length: r.length,
+        psName: r.face.psName,
+        weightClass: r.face.weightClass,
+        italic: r.face.italic,
+      }))
     }
   }
 

@@ -69,30 +69,54 @@ export function buildText(
   const h = Math.max(1, Math.round(heightPx))
   const c = info.color
 
-  // 含 CJK 时把 CJK 字体提到回退链最前 —— 否则会选到只有拉丁字形的首选字体
-  //（如标题 Oswald），中文落到没字形的字体上。
-  let fams = info.fontFamilies
-  if (hasCjk(info.text)) {
-    const cjk = info.fontFamilies.filter((f) => CJK_FONT_RE.test(f))
-    if (cjk.length) fams = [...cjk, ...info.fontFamilies.filter((f) => !CJK_FONT_RE.test(f))]
-  }
+  // 把整段文字按字形覆盖解析成 runs（逐字形回退）：中文落 Noto、拉丁落 Oswald、
+  // 符号(如 ▸)落到能渲染它的字体。解析不到才退回「家族名 + fauxBold」。
+  const runs = resolveFont?.(info.fontFamilies, info.fontWeight, info.italic, info.text) ?? null
+  const wantBold = info.fontWeight >= 600
 
-  // 优先用字体索引解析出该字重的确切字体面（PostScript 名）—— PS 会选到真实字重，
-  // 不再用 faux bold 凑（那会像描了一圈边）。解析不到才退回「家族名 + fauxBold」。
-  const face = resolveFont?.(fams, info.fontWeight, info.italic) ?? null
-  const fontName = face?.psName ?? pickFontName(info.fontFamilies, info.text)
-  // 命中真实字重就不再 faux；只有「想要粗体但只找到细体」时才补 faux
-  const fauxBold = face ? info.fontWeight >= 600 && face.weightClass < 550 : info.fontWeight >= 600
-  const fauxItalic = face ? info.italic && !face.italic : info.italic
+  const faux = (weightClass: number, faceItalic: boolean) => ({
+    fauxBold: wantBold && weightClass < 550,
+    fauxItalic: info.italic && !faceItalic,
+  })
 
-  const style: LayerTextData['style'] = {
-    font: { name: fontName },
-    fontSize,
-    fillColor: { r: c.r, g: c.g, b: c.b },
-    fauxBold,
-    fauxItalic,
-    autoLeading: true,
-    tracking: fontSize > 0 ? Math.round((info.letterSpacingPx * scale * 1000) / fontSize) : 0,
+  const tracking = fontSize > 0 ? Math.round((info.letterSpacingPx * scale * 1000) / fontSize) : 0
+  const baseFill = { r: c.r, g: c.g, b: c.b }
+
+  let style: LayerTextData['style']
+  let styleRuns: LayerTextData['styleRuns']
+  if (runs && runs.length > 0) {
+    const r0 = runs[0]
+    style = {
+      font: { name: r0.psName },
+      fontSize,
+      fillColor: baseFill,
+      ...faux(r0.weightClass, r0.italic),
+      autoLeading: true,
+      tracking,
+    }
+    if (runs.length > 1) {
+      styleRuns = runs.map((r) => ({
+        length: r.length,
+        style: {
+          font: { name: r.psName },
+          fontSize,
+          fillColor: baseFill,
+          ...faux(r.weightClass, r.italic),
+          autoLeading: true,
+          tracking,
+        },
+      }))
+    }
+  } else {
+    style = {
+      font: { name: pickFontName(info.fontFamilies, info.text) },
+      fontSize,
+      fillColor: baseFill,
+      fauxBold: wantBold,
+      fauxItalic: info.italic,
+      autoLeading: true,
+      tracking,
+    }
   }
 
   // 单行：用「点文字」锚定到首行基线 —— PS 点文字的 transform ty 就是基线，无行距
@@ -104,6 +128,7 @@ export function buildText(
         transform: [1, 0, 0, 1, left, baseline],
         antiAlias: 'smooth',
         style,
+        ...(styleRuns ? { styleRuns } : {}),
         paragraphStyle: { justification: 'left' },
       }
     : {
@@ -114,15 +139,24 @@ export function buildText(
         transform: [1, 0, 0, 1, left, top],
         antiAlias: 'smooth',
         style,
+        ...(styleRuns ? { styleRuns } : {}),
         paragraphStyle: { justification: toJustification(info.textAlign) },
       }
 
-  const preview = renderPreview(info, scale, w, h)
+  // 预览像素按浏览器真实首行基线绘制，使「拍平预览」与栅格版/浏览器对齐
+  const baselineLocal = baseline - top
+  const preview = renderPreview(info, scale, w, h, baselineLocal)
   return { textData, preview }
 }
 
-/** 预览像素：在盒子里按 word-wrap 简单排版（仅占位，PS 会按文字数据重排）。 */
-function renderPreview(info: TextInfo, scale: number, w: number, h: number): CanvasLike {
+/** 预览像素：按真实基线绘制（仅占位，PS 会按文字数据重排）。 */
+function renderPreview(
+  info: TextInfo,
+  scale: number,
+  w: number,
+  h: number,
+  baselineLocal: number
+): CanvasLike {
   const canvas = createCanvas(w, h)
   const ctx = canvas.getContext('2d') as unknown as CanvasRenderingContext2D
   ctx.scale(scale, scale)
@@ -135,7 +169,9 @@ function renderPreview(info: TextInfo, scale: number, w: number, h: number): Can
   // 字体名必须加引号 —— napi-canvas 解析 font 简写时，不加引号的多词字体名
   // （如 Noto Sans SC）会解析失败、回退到默认字体导致中文渲染成方块。
   // 用完整回退链，让 napi 逐字形回退（Latin 用 Oswald、中文回退到 Noto Sans SC）。
-  const familyList = info.fontFamilies.map((f) => `"${f}"`).join(', ')
+  // 预览也附上广覆盖兜底字体，让 napi 对符号/缺字字符逐字形回退（与 PSD styleRuns 一致）
+  const families = [...info.fontFamilies, 'Segoe UI Symbol', 'Segoe UI', 'Arial Unicode MS', 'Arial']
+  const familyList = families.map((f) => `"${f}"`).join(', ')
   ctx.font = `${italic}${weight} ${fontSizeCss}px ${familyList}`
   ctx.fillStyle = `rgba(${info.color.r}, ${info.color.g}, ${info.color.b}, ${info.color.a})`
   ctx.textBaseline = 'alphabetic'
@@ -152,13 +188,11 @@ function renderPreview(info: TextInfo, scale: number, w: number, h: number): Can
   }
   if (cur) lines.push(cur)
 
-  const align = (info.textAlign || 'left').toLowerCase()
-  let y = fontSizeCss
+  // 文字盒已是紧贴文字的实际包围盒，左对齐到 0 即与浏览器位置一致；首行基线
+  // 用浏览器测得的 baselineLocal，多行依次叠加行高。
+  let y = baselineLocal / scale
   for (const line of lines) {
-    let x = 0
-    if (align === 'center') x = (cw - ctx.measureText(line).width) / 2
-    else if (align === 'right') x = cw - ctx.measureText(line).width
-    ctx.fillText(line, x, y)
+    ctx.fillText(line, 0, y)
     y += lineHeightCss
   }
   return canvas

@@ -80,20 +80,28 @@ export interface CapturedTree {
   root: CapturedNode
 }
 
-/** 字体面解析结果（由 CLI 侧的字体索引给出，core 不依赖具体实现） */
-export interface ResolvedFace {
+/**
+ * 一段文字按字形覆盖切出的 run（用于 PSD styleRuns，实现逐字形字体回退）。
+ * length 为 UTF-16 码元数。
+ */
+export interface ResolvedRun {
+  length: number
   /** PostScript 名 —— 写进 PSD 文字层，Photoshop 据此选到该字重那一款 */
   psName: string
   weightClass: number
   italic: boolean
 }
 
-/** 按 family 回退链 + 字重 + 斜体解析出具体字体面；解析不到返回 null */
+/**
+ * 把整段文字解析成按字体分段的 runs（按 family 回退链 + 字重 + 字形覆盖）。
+ * 解析不到（无该家族字体）返回 null，调用方退回「家族名 + fauxBold」。
+ */
 export type FontResolver = (
   families: string[],
   weight: number,
-  italic: boolean
-) => ResolvedFace | null
+  italic: boolean,
+  text: string
+) => ResolvedRun[] | null
 
 /** layering 产出的、面向 PSD 写出的节点 */
 export type IRNodeKind = 'group' | 'pixel' | 'text'
