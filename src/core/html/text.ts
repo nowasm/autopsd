@@ -169,24 +169,45 @@ function renderPreview(
   // 字体名必须加引号 —— napi-canvas 解析 font 简写时，不加引号的多词字体名
   // （如 Noto Sans SC）会解析失败、回退到默认字体导致中文渲染成方块。
   // 用完整回退链，让 napi 逐字形回退（Latin 用 Oswald、中文回退到 Noto Sans SC）。
-  // 预览也附上广覆盖兜底字体，让 napi 对符号/缺字字符逐字形回退（与 PSD styleRuns 一致）
-  const families = [...info.fontFamilies, 'Segoe UI Symbol', 'Segoe UI', 'Arial Unicode MS', 'Arial']
+  // 预览也附上广覆盖兜底字体，让 napi 对中文/符号/缺字字符逐字形回退
+  //（与 PSD styleRuns 的字体回退一致）：CJK→雅黑/宋体，符号→Segoe UI Symbol。
+  const families = [
+    ...info.fontFamilies,
+    'Microsoft YaHei',
+    'SimSun',
+    'Segoe UI Symbol',
+    'Segoe UI',
+    'Arial Unicode MS',
+    'Arial',
+  ]
   const familyList = families.map((f) => `"${f}"`).join(', ')
   ctx.font = `${italic}${weight} ${fontSizeCss}px ${familyList}`
   ctx.fillStyle = `rgba(${info.color.r}, ${info.color.g}, ${info.color.b}, ${info.color.a})`
   ctx.textBaseline = 'alphabetic'
-
-  const words = info.text.split(' ')
-  const lines: string[] = []
-  let cur = ''
-  for (const word of words) {
-    const trial = cur ? `${cur} ${word}` : word
-    if (ctx.measureText(trial).width > cw && cur) {
-      lines.push(cur)
-      cur = word
-    } else cur = trial
+  // 应用字间距（letter-spacing）—— 否则预览看起来比原稿窄
+  if (info.letterSpacingPx) {
+    try {
+      ;(ctx as unknown as { letterSpacing: string }).letterSpacing = `${info.letterSpacingPx}px`
+    } catch {
+      /* 老版本 napi 不支持则忽略 */
+    }
   }
-  if (cur) lines.push(cur)
+
+  // 单行文字不换行（盒子就是它的紧贴包围盒）；只有多行文字才按词折行。
+  const lines: string[] = []
+  if (info.singleLine) {
+    lines.push(info.text)
+  } else {
+    let cur = ''
+    for (const word of info.text.split(' ')) {
+      const trial = cur ? `${cur} ${word}` : word
+      if (ctx.measureText(trial).width > cw && cur) {
+        lines.push(cur)
+        cur = word
+      } else cur = trial
+    }
+    if (cur) lines.push(cur)
+  }
 
   // 文字盒已是紧贴文字的实际包围盒，左对齐到 0 即与浏览器位置一致；首行基线
   // 用浏览器测得的 baselineLocal，多行依次叠加行高。
