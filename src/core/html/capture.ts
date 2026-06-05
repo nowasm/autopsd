@@ -350,7 +350,11 @@ function walkDom(args: { viewportOnly: boolean }): {
       const range = document.createRange()
       range.selectNodeContents(el)
       const r = range.getBoundingClientRect()
-      const lines = range.getClientRects().length
+      // 按「不同的行 y」数行数，而非 client rect 数 —— 同一行里符号/双向文本会被拆成
+      // 多个 rect（如 "▸ …" 的 ▸ 与其余各占一个 rect 但同 y），不能据此判定为多行。
+      const tops = new Set<number>()
+      for (const cr of Array.from(range.getClientRects())) tops.add(Math.round(cr.top))
+      const lines = tops.size
       if (r.width > 0 && r.height > 0 && colorCtx) {
         colorCtx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`
         const tm = colorCtx.measureText(text)
