@@ -62,6 +62,73 @@ const ISOLATION_CSS = `
   html.__h2p_iso [data-h2p-notext] { color: transparent !important; text-shadow: none !important; }
 `
 
+/** 去掉字体名尾部的字重/样式词（如 "Noto Sans SC Thin" → "Noto Sans SC"），
+ *  因为 CDP 对可变字体会报带实例名的家族名，需还原到基础家族再按字重解析。 */
+function normalizeFamily(name: string): string {
+  return name
+    .replace(
+      /\s+(Thin|ExtraLight|UltraLight|DemiLight|SemiLight|Light|Medium|SemiBold|DemiBold|ExtraBold|UltraBold|Bold|Black|Heavy|Regular|Normal|Italic|Oblique)$/i,
+      ''
+    )
+    .trim()
+}
+
+/**
+ * 用 CDP CSS.getPlatformFontsForNode 查询每段文字浏览器实际渲染所用的字体，把它
+ * （规范化后）放到该节点 fontFamilies 回退链最前。这样 editable 模式下文字层选的
+ * 字体与浏览器一致 —— 尤其能修「monospace 栈里的中文回退到 NSimSun/宋体」这类情况。
+ */
+async function applyPlatformFonts(
+  page: import('playwright').Page,
+  root: CapturedNode,
+  onProgress?: (m: string) => void
+): Promise<void> {
+  const textNodes: CapturedNode[] = []
+  const collect = (n: CapturedNode): void => {
+    if (n.text) textNodes.push(n)
+    n.children.forEach(collect)
+  }
+  collect(root)
+  if (textNodes.length === 0) return
+
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('DOM.enable')
+  await cdp.send('CSS.enable')
+  const { root: doc } = (await cdp.send('DOM.getDocument', { depth: -1 })) as {
+    root: { nodeId: number }
+  }
+  onProgress?.(`querying actual fonts for ${textNodes.length} text node(s)…`)
+
+  for (const node of textNodes) {
+    try {
+      const { nodeId } = (await cdp.send('DOM.querySelector', {
+        nodeId: doc.nodeId,
+        selector: `[data-h2p-id="${node.id}"]`,
+      })) as { nodeId: number }
+      if (!nodeId) continue
+      const { fonts } = (await cdp.send('CSS.getPlatformFontsForNode', { nodeId })) as {
+        fonts: Array<{ familyName: string; glyphCount: number }>
+      }
+      const actual = fonts
+        .filter((f) => f.glyphCount > 0 && f.familyName)
+        .sort((a, b) => b.glyphCount - a.glyphCount)
+        .map((f) => normalizeFamily(f.familyName))
+      if (actual.length && node.text) {
+        const seen = new Set<string>()
+        node.text.fontFamilies = [...actual, ...node.text.fontFamilies].filter((f) => {
+          const k = f.toLowerCase()
+          if (seen.has(k)) return false
+          seen.add(k)
+          return true
+        })
+      }
+    } catch {
+      /* 单个节点查询失败则跳过 */
+    }
+  }
+  await cdp.detach().catch(() => {})
+}
+
 export async function captureLayout(
   input: string,
   opts: CaptureOptions
@@ -139,6 +206,16 @@ export async function captureLayout(
       n.children.forEach(collect)
     }
     collect(tree.root)
+
+    // editable 模式：趁页面正常渲染时，用 CDP 问浏览器每段文字「实际」用了什么字体
+    //（如 monospace 栈的中文实际落到 NSimSun 而非雅黑），把它放到字体回退链最前。
+    if (opts.editableText) {
+      try {
+        await applyPlatformFonts(page, tree.root, opts.onProgress)
+      } catch {
+        /* CDP 不可用则跳过，保持原有字体回退逻辑 */
+      }
+    }
 
     opts.onProgress?.(`isolating ${shootNodes.length} layer(s)…`)
     await page.addStyleTag({ content: ISOLATION_CSS })
